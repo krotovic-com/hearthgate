@@ -328,7 +328,7 @@ p { margin: 0; }
 .ai-facts h4 svg { width: 20px; height: 20px; color: var(--accent); flex: none; }
 .ai-facts p { color: var(--muted); font-size: 0.93rem; margin: 0; }
 .ai-facts p b { color: var(--fg); font-weight: 600; }
-.ai-facts .sample { font-family: var(--font-mono); font-size: 0.75rem; color: var(--fg); background: var(--surface-2); border-radius: 6px; padding: 6px 9px; justify-self: start; max-width: 100%; overflow-x: auto; white-space: nowrap; }
+.ai-facts .sample { font-family: var(--font-mono); font-size: 0.75rem; color: var(--fg); background: var(--surface-2); border-radius: 6px; padding: 6px 9px; justify-self: start; max-width: 100%; overflow-wrap: anywhere; }
 .ai-more { margin-top: 28px; font-weight: 500; }
 .ai-more a { color: var(--accent); }
 @media (max-width: 960px) {
@@ -1104,7 +1104,7 @@ p { margin: 0; }
 
     <div class="ai-facts">
       <div><h4><svg><use href="#i-spark"/></svg>Your model, your choice</h4><p>Claude, OpenAI, Gemini, or Ollama and other local models through an OpenAI-compatible endpoint. A local model keeps everything on your network.</p></div>
-      <div><h4><svg><use href="#i-lock"/></svg>Redacted before it leaves</h4><p>Addresses, domains and secrets become placeholders, and only your machine puts them back. <b>Show exactly what is sent</b> displays the request without sending it.</p><span class="sample">photos.<span class="sample">photos.example.com → photos.&lt;DOMAIN_1&gt;</span>lt;DOMAIN_1<span class="sample">photos.example.com → photos.&lt;DOMAIN_1&gt;</span>gt;</span></div>
+      <div><h4><svg><use href="#i-lock"/></svg>Redacted before it leaves</h4><p>Addresses, domains and secrets become placeholders, and only your machine puts them back. <b>Show exactly what is sent</b> displays the request without sending it.</p><span class="sample">photos.example.com → photos.&lt;DOMAIN_1&gt;</span></div>
       <div><h4><svg><use href="#i-hist"/></svg>You apply every change</h4><p>Each proposal shows its diff. Apply makes it a revision you can undo, Open in form puts it in your draft, and Skip leaves it out.</p></div>
       <div><h4><svg><use href="#i-shield"/></svg>Off until you turn it on</h4><p>While the assistant is off, Hearthgate never connects to a provider, and a test checks that on every build.</p></div>
     </div>
@@ -1113,7 +1113,7 @@ p { margin: 0; }
 </section>
 
 <!-- ================= CONFIG AS CODE ================= -->
-<section class="section" style="padding-top:0" aria-labelledby="code-title">
+<section class="section" aria-labelledby="code-title">
   <div class="wrap">
     <div class="section-head">
       <span class="eyebrow">Or describe it in a file</span>
