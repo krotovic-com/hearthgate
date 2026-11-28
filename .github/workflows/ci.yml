@@ -56,11 +56,11 @@ jobs:
           cargo test --locked -p hearthgate --test vpn_netns
           cargo test --locked -p hearthgate --test vpn_docker
         env:
-          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo -E
-          HEARTHGATE_NETNS_TESTS: '1'
-          # The VPN-to-containers test needs the runner's own network
-          # namespace, where Docker runs. Throwaway runners only.
-          HEARTHGATE_HOST_TESTS: '1'
+          # The runner's sudo ignores -E, so the variables go through env.
+          # HEARTHGATE_HOST_TESTS lets the VPN-to-containers test use the
+          # runner's own network namespace, where Docker runs. Throwaway
+          # runners only.
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: sudo env HEARTHGATE_NETNS_TESTS=1 HEARTHGATE_HOST_TESTS=1
 
   deny:
     name: dependencies (advisories, licenses, sources)
