@@ -38,6 +38,7 @@ use crate::auth::Principal;
         crate::account::create_token, crate::account::delete_token,
         crate::firewall::info, crate::firewall::recent, crate::firewall::confirm,
         crate::firewall::ban, crate::firewall::unban, crate::firewall::router,
+        crate::firewall::retry_router,
         crate::vpn::info, crate::vpn::peer_config,
         crate::docker::info, crate::docker::restart, crate::docker::update_container,
         crate::docker::update_stack, crate::docker::logs, crate::docker::stats,
@@ -196,6 +197,7 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v1/vpn/peer-config", post(crate::vpn::peer_config))
         .route("/api/v1/firewall", get(crate::firewall::info))
         .route("/api/v1/router", get(crate::firewall::router))
+        .route("/api/v1/router/retry", post(crate::firewall::retry_router))
         .route("/api/v1/firewall/recent", get(crate::firewall::recent))
         .route("/api/v1/firewall/confirm", post(crate::firewall::confirm))
         .route("/api/v1/firewall/bans", post(crate::firewall::ban))

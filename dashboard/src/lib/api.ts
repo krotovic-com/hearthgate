@@ -563,6 +563,8 @@ export interface RouterInfo {
   double_nat: boolean;
   mappings: { port: number; protocol: string; active: boolean; error: string | null }[];
   error: string | null;
+  /** When Hearthgate tries again on its own after a failure (Unix seconds). */
+  next_retry?: number | null;
 }
 
 export interface RevisionInfo {
@@ -770,6 +772,7 @@ export const api = {
     request<void>('POST', '/api/v1/firewall/bans', { address, duration: duration || null }),
   unban: (address: string) => request<void>('DELETE', `/api/v1/firewall/bans/${encodeURIComponent(address)}`),
   router: () => request<RouterInfo>('GET', '/api/v1/router'),
+  retryRouter: () => request<RouterInfo>('POST', '/api/v1/router/retry'),
   vpn: () => request<VpnInfo>('GET', '/api/v1/vpn'),
   docker: () => request<DockerInfo>('GET', '/api/v1/docker'),
   restartContainer: (name: string) =>

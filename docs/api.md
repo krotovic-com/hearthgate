@@ -24,6 +24,7 @@ curl --cacert /var/lib/hearthgate/admin-tls/cert.pem \
 | `POST /api/v1/firewall/confirm` | Keep a waiting firewall change (only over a connection opened after the change) |
 | `POST /api/v1/firewall/bans`, `DELETE /api/v1/firewall/bans/{address}` | Ban or unban an address |
 | `GET /api/v1/router` | Router port forwarding status |
+| `POST /api/v1/router/retry` | Look for the router again and redo every port forward now; answers with the new status |
 | `GET /api/v1/docker`, `GET /api/v1/docker/updates` | Managed containers and stacks, and image update checks |
 | `POST /api/v1/docker/containers/{name}/restart`, `…/update`, `POST /api/v1/docker/stacks/{name}/update` | Restart, or pull and recreate |
 | `GET /api/v1/docker/containers/{name}/logs`, `…/stats` | Output (with `tail` and `search`) and resource use |

@@ -5,11 +5,33 @@
   import Toggle from '../../lib/ui/Toggle.svelte';
   import Badge from '../../lib/ui/Badge.svelte';
   import Alert from '../../lib/ui/Alert.svelte';
+  import Button from '../../lib/ui/Button.svelte';
   import { api, type RouterInfo } from '../../lib/api';
   import { draft, edit, gw } from '../../lib/gateway.svelte';
   import { portLabel } from '../../lib/format';
 
   let info = $state<RouterInfo | null>(null);
+  let retrying = $state(false);
+  let retryError = $state<string | null>(null);
+
+  async function retry() {
+    retrying = true;
+    retryError = null;
+    try {
+      info = await api.retryRouter();
+    } catch (e) {
+      retryError = e instanceof Error ? e.message : String(e);
+    } finally {
+      retrying = false;
+    }
+  }
+
+  const failed = $derived(!!info && (!!info.error || info.mappings.some((m) => !m.active)));
+  const nextRetry = $derived(
+    info?.next_retry
+      ? new Date(info.next_retry * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : null,
+  );
 
   onMount(() => {
     const load = () =>
@@ -52,6 +74,21 @@
     {/if}
     <div class="notes">
       {#if info.error}<Alert tone="warning">{info.error}</Alert>{/if}
+      {#if failed}
+        <div class="retry">
+          <Button variant="secondary" size="small" busy={retrying} onclick={retry}>
+            {retrying ? 'Trying again…' : 'Try again'}
+          </Button>
+          <span class="small secondary">
+            {#if nextRetry}
+              Hearthgate also tries again on its own at {nextRetry}.
+            {:else}
+              Looks for the router again and redoes every forward.
+            {/if}
+          </span>
+        </div>
+      {/if}
+      {#if retryError}<Alert tone="critical">{retryError}</Alert>{/if}
       {#if info.double_nat}
         <Alert tone="warning">
           The router's public address {info.public_ip} is itself private. Another router or your provider's
@@ -87,6 +124,12 @@
   }
   .notes:empty {
     display: none;
+  }
+  .retry {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--hg-spacing-md);
   }
   .mappings {
     list-style: none;

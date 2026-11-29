@@ -302,6 +302,9 @@ pub struct RouterInfo {
     pub double_nat: bool,
     pub mappings: Vec<MappingInfo>,
     pub error: Option<String>,
+    /// When Hearthgate tries again on its own after a failure (Unix
+    /// seconds).
+    pub next_retry: Option<u64>,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -316,8 +319,21 @@ pub struct MappingInfo {
 #[utoipa::path(get, path = "/api/v1/router", tag = "firewall",
     responses((status = 200, body = RouterInfo)))]
 pub(crate) async fn router(State(state): State<ApiState>) -> Json<RouterInfo> {
-    let s = state.router.status();
-    Json(RouterInfo {
+    Json(router_info(state.router.status()))
+}
+
+/// Looks for the router again and redoes every port forward now, instead
+/// of waiting for the next automatic try. Answers once that attempt is
+/// done (or after 20 seconds) with the new state.
+#[utoipa::path(post, path = "/api/v1/router/retry", tag = "firewall",
+    responses((status = 200, body = RouterInfo)))]
+pub(crate) async fn retry_router(State(state): State<ApiState>) -> Json<RouterInfo> {
+    let status = state.router.retry(Duration::from_secs(20)).await;
+    Json(router_info(status))
+}
+
+fn router_info(s: hearthgate_upnp::Status) -> RouterInfo {
+    RouterInfo {
         enabled: s.enabled,
         method: s.method.map(str::to_owned),
         router: s.router,
@@ -338,5 +354,6 @@ pub(crate) async fn router(State(state): State<ApiState>) -> Json<RouterInfo> {
             })
             .collect(),
         error: s.error,
-    })
+        next_retry: s.next_retry,
+    }
 }
