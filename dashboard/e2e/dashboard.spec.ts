@@ -610,6 +610,37 @@ test.describe.serial("dashboard", () => {
       path: "test-results/firewall-on.png",
       fullPage: true,
     });
+    // The blocked traffic list, with drops the test can't send for real.
+    const drops = [
+      { source: "203.0.113.7", protocol: "tcp", port: 22, reason: "policy", packets: 41, last_seen_secs: 30 },
+      { source: "203.0.113.7", protocol: "tcp", port: 3389, reason: "policy", packets: 12, last_seen_secs: 300 },
+      { source: "198.51.100.23", protocol: "tcp", port: 443, reason: "blocklist", packets: 96, last_seen_secs: 120 },
+      { source: "2001:db8::42", protocol: "udp", port: 53, reason: "rate-limit", packets: 7, last_seen_secs: 2400 },
+    ];
+    await page.route("**/api/v1/firewall/recent**", (route) =>
+      route.fulfill({ json: drops }),
+    );
+    await page.reload();
+    const blocked = page.locator("#blocked");
+    await expect(blocked.getByRole("row")).toHaveCount(5);
+    await expect(blocked.getByRole("row").nth(1)).toContainText("198.51.100.23");
+    await blocked.getByLabel("Search").fill("22");
+    await expect(blocked.getByRole("row")).toHaveCount(2);
+    await blocked.getByLabel("Search").fill("");
+    await blocked.getByLabel("One row per").selectOption("source");
+    await expect(blocked.getByRole("row")).toHaveCount(4);
+    await expect(blocked.getByText("22/tcp, 3389/tcp")).toBeVisible();
+    await accessible(page);
+    await blocked.screenshot({ path: "test-results/blocked-traffic.png" });
+    await page.screenshot({
+      path: "test-results/firewall-blocked.png",
+      fullPage: true,
+    });
+    await blocked.getByRole("button", { name: "Ban 203.0.113.7" }).click();
+    const banDialog = page.getByRole("dialog", { name: "Ban an address" });
+    await expect(banDialog.getByLabel("Address")).toHaveValue("203.0.113.7");
+    await banDialog.getByRole("button", { name: "Cancel" }).click();
+    await page.unroute("**/api/v1/firewall/recent**");
     // Still reachable and still on after the confirmation window.
     await page.reload();
     await expect(

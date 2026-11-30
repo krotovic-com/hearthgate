@@ -20,7 +20,7 @@ curl --cacert /var/lib/hearthgate/admin-tls/cert.pem \
 | `GET /api/v1/events` | Live updates as Server-Sent Events: status every 2 seconds and new log lines |
 | `GET /api/v1/logs`, `GET /api/v1/traffic` | The last log lines, and requests per hour for 24 hours |
 | `GET`, `PUT /api/v1/settings/admin-access` | Who can reach the dashboard |
-| `GET /api/v1/firewall`, `GET /api/v1/firewall/recent` | Firewall state, dropped packets, feeds and bans, and sources dropped in the last hour |
+| `GET /api/v1/firewall`, `GET /api/v1/firewall/recent` | Firewall state, dropped packets, feeds and bans, and sources dropped in the last hour (`?limit=`, default 500, at most 20000, most packets first) |
 | `POST /api/v1/firewall/confirm` | Keep a waiting firewall change (only over a connection opened after the change) |
 | `POST /api/v1/firewall/bans`, `DELETE /api/v1/firewall/bans/{address}` | Ban or unban an address |
 | `GET /api/v1/router` | Router port forwarding status |

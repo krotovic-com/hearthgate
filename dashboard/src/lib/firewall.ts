@@ -1,7 +1,7 @@
 // Firewall settings in the draft: defaults, address parsing and the order
 // rules are checked in, as shown on the Firewall page.
 
-import type { FirewallRule, FirewallSettings, Interface, Protocol } from './api';
+import type { FirewallRule, FirewallSettings, Interface, Protocol, RecentDrop } from './api';
 import { portLabel } from './format';
 
 export const defaultFirewall = (): FirewallSettings => ({
@@ -225,3 +225,70 @@ export const suggestedBlocklists = [
     description: 'abuse.ch Feodo Tracker: botnet command and control servers',
   },
 ];
+
+/** Why a packet was dropped, in words. */
+export const dropReasons: Record<string, string> = {
+  policy: 'Not allowed',
+  blocklist: 'Blocklist',
+  ban: 'Banned',
+  'rate-limit': 'Rate limit',
+};
+
+export interface DropFilter {
+  /** An address (or part of one) or a port. */
+  search: string;
+  /** A key of {@link dropReasons}, or `all`. */
+  reason: string;
+  sort: 'packets' | 'recent';
+  /** One row per address and port, or one per address. */
+  group: 'port' | 'source';
+}
+
+export interface DropRow {
+  key: string;
+  source: string;
+  /** Like `22/tcp`, most packets first. */
+  ports: string[];
+  reasons: string[];
+  packets: number;
+  /** Seconds since the last dropped packet. */
+  lastSeen: number;
+}
+
+function matches(d: RecentDrop, search: string): boolean {
+  const q = search.trim().toLowerCase();
+  if (!q) return true;
+  if (/^\d+$/.test(q) && d.port === Number(q)) return true;
+  if (`${d.port}/${d.protocol}` === q) return true;
+  return d.source.toLowerCase().includes(q);
+}
+
+/** The rows of the blocked traffic list, filtered, grouped and sorted. */
+export function dropRows(drops: RecentDrop[], filter: DropFilter): DropRow[] {
+  const picked = drops.filter((d) => (filter.reason === 'all' || d.reason === filter.reason) && matches(d, filter.search));
+  const rows = new Map<string, DropRow & { byPort: Map<string, number> }>();
+  for (const d of picked) {
+    const port = `${d.port}/${d.protocol}`;
+    const key = filter.group === 'source' ? d.source : `${d.source} ${port} ${d.reason}`;
+    let row = rows.get(key);
+    if (!row) {
+      row = { key, source: d.source, ports: [], reasons: [], packets: 0, lastSeen: d.last_seen_secs, byPort: new Map() };
+      rows.set(key, row);
+    }
+    row.packets += d.packets;
+    row.lastSeen = Math.min(row.lastSeen, d.last_seen_secs);
+    row.byPort.set(port, (row.byPort.get(port) ?? 0) + d.packets);
+    if (!row.reasons.includes(d.reason)) row.reasons.push(d.reason);
+  }
+  const out: DropRow[] = [...rows.values()].map(({ byPort, ...row }) => ({
+    ...row,
+    ports: [...byPort.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([p]) => p),
+  }));
+  const byPackets = (a: DropRow, b: DropRow) => b.packets - a.packets;
+  const byRecent = (a: DropRow, b: DropRow) => a.lastSeen - b.lastSeen;
+  out.sort((a, b) =>
+    (filter.sort === 'recent' ? byRecent(a, b) || byPackets(a, b) : byPackets(a, b) || byRecent(a, b)) ||
+    a.key.localeCompare(b.key),
+  );
+  return out;
+}

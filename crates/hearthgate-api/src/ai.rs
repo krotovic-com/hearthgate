@@ -657,14 +657,7 @@ async fn material(
 }
 
 async fn recent_drops(state: &ApiState, limit: usize) -> Value {
-    json!(
-        crate::firewall::recent(State(state.clone()))
-            .await
-            .0
-            .into_iter()
-            .take(limit)
-            .collect::<Vec<_>>()
-    )
+    json!(crate::firewall::recent_drops(state, limit).await)
 }
 
 /// Whether a scheduled review is due: a week after the last one.

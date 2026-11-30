@@ -766,7 +766,8 @@ export const api = {
   createToken: (name: string) => request<CreatedToken>('POST', '/api/v1/tokens', { name }),
   deleteToken: (id: number) => request<void>('DELETE', `/api/v1/tokens/${id}`),
   firewall: () => request<FirewallInfo>('GET', '/api/v1/firewall'),
-  recentDrops: () => request<RecentDrop[]>('GET', '/api/v1/firewall/recent'),
+  recentDrops: (limit?: number) =>
+    request<RecentDrop[]>('GET', `/api/v1/firewall/recent${limit ? `?limit=${limit}` : ''}`),
   confirmFirewall: () => request<void>('POST', '/api/v1/firewall/confirm'),
   ban: (address: string, duration?: string) =>
     request<void>('POST', '/api/v1/firewall/bans', { address, duration: duration || null }),
