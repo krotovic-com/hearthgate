@@ -15,7 +15,15 @@ all-features = true
 # Every advisory fails the check, including unmaintained crates and yanked
 # versions. Exceptions go in `ignore` with a reason.
 yanked = "deny"
-ignore = []
+ignore = [
+  # curve25519-dalek 4.1.3 (via x25519-dalek, VPN keys): wrong results in the
+  # AVX-512 backend. In 4.x that backend is only compiled on a nightly
+  # compiler (`#[cfg(all(curve25519_dalek_backend = "simd", nightly))]`);
+  # releases, CI and packages build on stable. Hearthgate also only derives
+  # public keys from its own secrets (fixed base point), never multiplies an
+  # attacker-chosen point. Drop when x25519-dalek allows curve25519-dalek 5.0.1+.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.x; we build on stable and only multiply the base point" },
+]
 
 [licenses]
 # Licenses compatible with distributing Hearthgate under MIT.
