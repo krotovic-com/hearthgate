@@ -968,6 +968,24 @@ async fn firewall_endpoints_and_change_confirmation() {
     assert_eq!(info["installed"], false);
     assert!(info["pending"].is_null());
     assert_eq!(info["dropped"]["total"], 0);
+    for path in [
+        "/api/v1/firewall/recent",
+        "/api/v1/firewall/recent?limit=5000",
+        "/api/v1/firewall/recent?limit=999999",
+    ] {
+        let (status, body) = call(api.port, "GET", path, Some(TOKEN), None).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        assert_eq!(json_of(&body), json!([]), "{path}");
+    }
+    let (status, _) = call(
+        api.port,
+        "GET",
+        "/api/v1/firewall/recent?limit=lots",
+        Some(TOKEN),
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
     let (status, body) = call(api.port, "GET", "/api/v1/router", Some(TOKEN), None).await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(json_of(&body)["enabled"], false);

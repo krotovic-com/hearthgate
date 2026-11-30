@@ -14,18 +14,21 @@
   import RuleEditor from '../lib/editors/RuleEditor.svelte';
   import AiPanel from '../lib/ai/AiPanel.svelte';
   import BlocklistEditor from '../lib/editors/BlocklistEditor.svelte';
+  import BlockedTraffic from '../lib/blocked/BlockedTraffic.svelte';
   import { api, ApiError, type FirewallInfo, type FirewallRule, type RecentDrop } from '../lib/api';
   import { draft, editFirewall, gw } from '../lib/gateway.svelte';
-  import { durationProblem, openPorts, parseNet, ruleRows, type RowKind } from '../lib/firewall';
+  import { dropReasons, durationProblem, openPorts, parseNet, ruleRows, type RowKind } from '../lib/firewall';
   import { clock, duration, number, plural } from '../lib/format';
 
   let info = $state<FirewallInfo | null>(null);
   let recent = $state<RecentDrop[]>([]);
   let loadError = $state<string | null>(null);
+  // Enough for the full list without sending megabytes every refresh.
+  const RECENT_LIMIT = 5000;
 
   async function load() {
     try {
-      [info, recent] = await Promise.all([api.firewall(), api.recentDrops()]);
+      [info, recent] = await Promise.all([api.firewall(), api.recentDrops(RECENT_LIMIT)]);
       loadError = null;
     } catch (e) {
       loadError = e instanceof Error ? e.message : String(e);
@@ -144,12 +147,13 @@
     }
   }
 
-  const reasonLabels: Record<string, string> = {
-    blocklist: 'blocklist',
-    ban: 'banned',
-    policy: 'not open',
-    'rate-limit': 'rate limit',
-  };
+  function banFromList(address: string) {
+    banAddress = address;
+    banDuration = '';
+    banError = null;
+    banOpen = true;
+  }
+  const banned = $derived(new Set((info?.bans ?? []).map((b) => b.address)));
   let aiOpen = $state(false);
 </script>
 
@@ -347,9 +351,10 @@
         </ul>
         <ul class="sources" aria-label="Recent sources">
           {#each recent.slice(0, 5) as d (d.source + d.port + d.reason)}
-            <li class="small"><span class="mono-small">{d.source}</span> <span class="secondary">→ {d.port}/{d.protocol} · {reasonLabels[d.reason] ?? d.reason}</span></li>
+            <li class="small"><span class="mono-small">{d.source}</span> <span class="secondary">→ {d.port}/{d.protocol} · {(dropReasons[d.reason] ?? d.reason).toLowerCase()}</span></li>
           {/each}
         </ul>
+        <a class="small all" href="#blocked">See all blocked traffic</a>
       {/if}
     </Card>
 
@@ -388,6 +393,8 @@
     </Card>
   </div>
 </div>
+
+<BlockedTraffic drops={recent} limit={RECENT_LIMIT} {running} {banned} onban={banFromList} />
 
 <RuleEditor bind:open={editorOpen} original={editing} />
 <BlocklistEditor bind:open={listsOpen} />
@@ -530,6 +537,9 @@
   }
   .bar .fill.open {
     fill: var(--hg-color-status-warning-fg);
+  }
+  .all {
+    align-self: flex-start;
   }
   .bans li {
     display: flex;

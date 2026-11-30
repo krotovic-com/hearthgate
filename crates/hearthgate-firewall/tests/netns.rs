@@ -10,6 +10,7 @@
 //! These need root and `ip` (iproute2). Without them the tests print a note
 //! and pass, so `cargo test` works anywhere; CI runs them with sudo.
 
+use std::fmt::Write as _;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -339,6 +340,52 @@ async fn rules_lists_bans_and_rate_limits() {
     let ok = lab.burst(&lab.out, HOST_WAN, 443, 60);
     assert!((5..60).contains(&ok), "{ok} of 60 connections got through");
     assert!(nft.dropped().await.unwrap().ratelimit > 0);
+}
+
+/// The sets that list recent drops hold 4096 entries each. A full set must
+/// only stop the listing, never the drop itself.
+#[tokio::test(flavor = "current_thread")]
+async fn full_recent_sets_still_drop() {
+    let Some(mut lab) = Lab::new("full") else {
+        return;
+    };
+    lab.listen(&PORTS);
+    let nft = lab.nft();
+    let mut inputs = inputs();
+    inputs.open[0].rate_limit = Some(5);
+    nft.apply(&ruleset::render(&inputs, &Dynamic::default()))
+        .await
+        .unwrap();
+    // Fill every recent set with made-up sources.
+    let mut fill = String::new();
+    for reason in Reason::ALL {
+        for (family, prefix) in [("4", "198.18."), ("6", "2001:db8::")] {
+            let elements: Vec<String> = (0..4096u32)
+                .map(|i| {
+                    if family == "4" {
+                        format!("{prefix}{}.{} . tcp . 1", i / 256, i % 256)
+                    } else {
+                        format!("{prefix}{i:x} . tcp . 1")
+                    }
+                })
+                .collect();
+            let _ = writeln!(
+                fill,
+                "add element inet hearthgate recent_{}{family} {{ {} }}",
+                reason.key(),
+                elements.join(", ")
+            );
+        }
+    }
+    nft.apply(&fill).await.unwrap();
+    assert!(nft.recent().await.unwrap().len() >= 4096 * 8);
+
+    // Closed ports stay closed, and the rate limit still bites.
+    assert_eq!(lab.open_ports(&lab.out, HOST_WAN, &PORTS), [443]);
+    let ok = lab.burst(&lab.out, HOST_WAN, 443, 60);
+    assert!((5..60).contains(&ok), "{ok} of 60 connections got through");
+    let dropped = nft.dropped().await.unwrap();
+    assert!(dropped.ratelimit > 0, "{dropped:?}");
 }
 
 #[tokio::test(flavor = "current_thread")]

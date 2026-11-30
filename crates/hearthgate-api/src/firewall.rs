@@ -4,12 +4,12 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 use axum::Json;
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::ApiState;
 use crate::routes::ApiError;
@@ -139,27 +139,47 @@ pub(crate) async fn info(State(state): State<ApiState>) -> Json<FirewallInfo> {
     })
 }
 
-#[utoipa::path(get, path = "/api/v1/firewall/recent", tag = "firewall",
+/// Which recent drops to list.
+#[derive(Debug, Default, Deserialize, IntoParams)]
+pub struct RecentQuery {
+    /// How many entries, most packets first: at most 20000 (default 500).
+    pub limit: Option<usize>,
+}
+
+/// Default and largest number of recent drops one request lists.
+const RECENT_DEFAULT: usize = 500;
+const RECENT_MAX: usize = 20_000;
+
+#[utoipa::path(get, path = "/api/v1/firewall/recent", tag = "firewall", params(RecentQuery),
     responses((status = 200, body = Vec<RecentDropInfo>)))]
-pub(crate) async fn recent(State(state): State<ApiState>) -> Json<Vec<RecentDropInfo>> {
-    let drops = state.perimeter.recent().await;
-    Json(
-        drops
-            .into_iter()
-            .take(500)
-            .map(|d| RecentDropInfo {
-                source: d.source,
-                protocol: d.protocol,
-                port: d.port,
-                reason: serde_json::to_value(d.reason)
-                    .ok()
-                    .and_then(|v| v.as_str().map(str::to_owned))
-                    .unwrap_or_default(),
-                packets: d.packets,
-                last_seen_secs: d.last_seen_secs,
-            })
-            .collect(),
-    )
+pub(crate) async fn recent(
+    State(state): State<ApiState>,
+    Query(query): Query<RecentQuery>,
+) -> Json<Vec<RecentDropInfo>> {
+    let limit = query.limit.unwrap_or(RECENT_DEFAULT).clamp(1, RECENT_MAX);
+    Json(recent_drops(&state, limit).await)
+}
+
+/// Sources dropped in the last hour, most packets first, at most `limit`.
+pub(crate) async fn recent_drops(state: &ApiState, limit: usize) -> Vec<RecentDropInfo> {
+    state
+        .perimeter
+        .recent()
+        .await
+        .into_iter()
+        .take(limit)
+        .map(|d| RecentDropInfo {
+            source: d.source,
+            protocol: d.protocol,
+            port: d.port,
+            reason: serde_json::to_value(d.reason)
+                .ok()
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default(),
+            packets: d.packets,
+            last_seen_secs: d.last_seen_secs,
+        })
+        .collect()
 }
 
 /// Confirms a firewall change. Must arrive over a connection opened after

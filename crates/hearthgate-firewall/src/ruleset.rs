@@ -295,9 +295,11 @@ pub fn render(inputs: &Inputs, dynamic: &Dynamic) -> String {
         for (proto, dports) in proto_ports(ports) {
             for family in Family::BOTH {
                 let (f, a) = (family.suffix(), family.addr());
+                // The limiter keeps state, so it is checked once and the
+                // drop happens in its own chain: see `drop_chains`.
                 let _ = writeln!(
                     out,
-                    "    {} {proto} dport {dports} ct state new add @rate{i}_{f} {{ {a} saddr limit rate over {rate}/second burst {} packets }} meta l4proto {{ tcp, udp }} update @recent_ratelimit{f} {{ {a} saddr . meta l4proto . th dport }} counter name dropped_ratelimit drop",
+                    "    {} {proto} dport {dports} ct state new add @rate{i}_{f} {{ {a} saddr limit rate over {rate}/second burst {} packets }} goto drop_ratelimit",
                     family.nfproto(),
                     rate.saturating_mul(2).max(10)
                 );
@@ -312,6 +314,9 @@ pub fn render(inputs: &Inputs, dynamic: &Dynamic) -> String {
         drop_rule(&mut out, family.nfproto(), family, Reason::Policy);
     }
     out.push_str("  }\n");
+    if !limited.is_empty() {
+        drop_chain(&mut out, Reason::RateLimit);
+    }
 
     // forward: ports Docker publishes stay on the LAN.
     out.push_str(
@@ -329,9 +334,13 @@ pub fn render(inputs: &Inputs, dynamic: &Dynamic) -> String {
         }
         for family in Family::BOTH {
             let (f, a) = (family.suffix(), family.addr());
-            let _ = writeln!(
-                out,
-                "    ct state new ct status dnat {a} saddr != @special{f} {a} saddr != @allow{f} {a} saddr != @lan{f} meta l4proto {{ tcp, udp }} update @recent_policy{f} {{ {a} saddr . meta l4proto . th dport }} counter name dropped_policy drop"
+            drop_rule(
+                &mut out,
+                &format!(
+                    "ct state new ct status dnat {a} saddr != @special{f} {a} saddr != @allow{f} {a} saddr != @lan{f} meta l4proto {{ tcp, udp }}"
+                ),
+                family,
+                Reason::Policy,
             );
         }
     }
@@ -533,6 +542,9 @@ impl Family {
 }
 
 /// Two rules: remember the source (for TCP and UDP) and drop.
+///
+/// They must stay apart: when the recent-drops set is full, `update`
+/// fails and ends its rule, and a drop in that same rule would be skipped.
 fn drop_rule(out: &mut String, matcher: &str, family: Family, reason: Reason) {
     let (f, a, k) = (family.suffix(), family.addr(), reason.key());
     let _ = writeln!(
@@ -540,6 +552,23 @@ fn drop_rule(out: &mut String, matcher: &str, family: Family, reason: Reason) {
         "    {matcher} meta l4proto {{ tcp, udp }} update @recent_{k}{f} {{ {a} saddr . meta l4proto . th dport }}"
     );
     let _ = writeln!(out, "    {matcher} counter name dropped_{k} drop");
+}
+
+/// A chain that remembers the source and drops, for matches that can only
+/// be checked once (a rate limiter counts every check).
+fn drop_chain(out: &mut String, reason: Reason) {
+    let k = reason.key();
+    let _ = writeln!(out, "  chain drop_{k} {{");
+    for family in Family::BOTH {
+        let (f, a) = (family.suffix(), family.addr());
+        let _ = writeln!(
+            out,
+            "    {} meta l4proto {{ tcp, udp }} update @recent_{k}{f} {{ {a} saddr . meta l4proto . th dport }}",
+            family.nfproto()
+        );
+    }
+    let _ = writeln!(out, "    counter name dropped_{k} drop");
+    out.push_str("  }\n");
 }
 
 fn interval_set(out: &mut String, name: &str, nets: &[IpNet]) {
@@ -727,6 +756,44 @@ mod tests {
                 .unwrap();
             let guard = forward.find(GUARD).unwrap();
             assert!(peers < guard, "{script}");
+        }
+    }
+
+    /// A full recent-drops set makes `update` end its rule, so no rule may
+    /// both update one and drop.
+    #[test]
+    fn recording_a_drop_never_shares_a_rule_with_it() {
+        let mut inputs = Inputs {
+            firewall: Firewall {
+                enabled: true,
+                rules: vec![hearthgate_model::FirewallRule {
+                    name: "no-8080".into(),
+                    action: RuleAction::Deny,
+                    sources: Vec::new(),
+                    ports: vec![PortRange::single(8080)],
+                    protocol: Protocol::Both,
+                    comment: String::new(),
+                }],
+                ..Firewall::default()
+            },
+            open: vec![OpenPort {
+                port: 443,
+                tcp: true,
+                udp: false,
+                rate_limit: Some(5),
+            }],
+            containers: Some("172.18.0.0/16".parse().unwrap()),
+            ..Inputs::default()
+        };
+        inputs.firewall.allow_docker_ports = false;
+        let script = render(&inputs, &Dynamic::default());
+        assert!(script.contains("goto drop_ratelimit"), "{script}");
+        assert!(script.contains("chain drop_ratelimit"), "{script}");
+        for line in script.lines() {
+            assert!(
+                !(line.contains("update @recent_") && line.contains("drop")),
+                "{line}"
+            );
         }
     }
 
