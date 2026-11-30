@@ -478,7 +478,8 @@ test.describe.serial("dashboard", () => {
         const answer =
           bodies.length === 1
             ? {
-                reply: "Let's set up the wiki. First, the service.",
+                reply:
+                  "Let's set up the wiki. **First, the service.**\n\n- It listens on `8090`\n- <img src=x onerror=alert(1)> stays text\n\nSee [the route list](/routes).",
                 proposals: [
                   {
                     kind: "service",
@@ -546,6 +547,17 @@ test.describe.serial("dashboard", () => {
       await panel.getByLabel("Message Ask AI").fill("Help me publish a wiki");
       await panel.getByLabel("Message Ask AI").press("Enter");
       await expect(panel.getByText("First, the service.")).toBeVisible();
+      // The reply is Markdown, rendered without any HTML from the text.
+      await expect(
+        panel.locator("strong", { hasText: "First, the service." }),
+      ).toBeVisible();
+      await expect(panel.locator("li code", { hasText: "8090" })).toBeVisible();
+      await expect(panel.getByText("<img src=x onerror=alert(1)>")).toBeVisible();
+      await expect(panel.locator(".log img")).toHaveCount(0);
+      await expect(panel.getByRole("link", { name: "the route list" })).toHaveAttribute(
+        "href",
+        "/routes",
+      );
       await expect(panel.getByText("Publish the wiki")).toBeVisible();
       await expect(panel.getByText("0 of 2 done")).toBeVisible();
       expect(bodies).toHaveLength(1);
@@ -584,6 +596,38 @@ test.describe.serial("dashboard", () => {
       await expect(panel.getByText("Undone", { exact: true })).toBeVisible();
       await page.getByRole("link", { name: "Services", exact: true }).click();
       await expect(main.getByText("wiki", { exact: true })).toHaveCount(0);
+
+      // A second chat in its own tab, without the screen as context.
+      const screenSent = /\\"screen\\": \\"Services\\"/;
+      expect(bodies[1]).toMatch(screenSent);
+      await panel.getByRole("button", { name: "New chat" }).click();
+      await expect(panel.getByText("How can I help?")).toBeVisible();
+      await panel
+        .getByRole("button", { name: "Remove Services from this chat's context" })
+        .click();
+      await expect(
+        panel.getByRole("button", { name: "Add Services to this chat's context" }),
+      ).toBeVisible();
+      await accessible(page);
+      await panel.getByLabel("Message Ask AI").fill("A general question");
+      await panel.getByLabel("Message Ask AI").press("Enter");
+      await expect(panel.getByText("Fill in the name")).toBeVisible();
+      expect(bodies[2]).not.toMatch(screenSent);
+      expect(bodies[2]).not.toContain("Add the wiki service");
+      await page.screenshot({ path: "test-results/ask-ai-tabs.png" });
+
+      // The first chat is as it was.
+      await panel.getByRole("button", { name: "Help me publish a wiki", exact: true }).click();
+      await expect(panel.getByText("First, the service.")).toBeVisible();
+      await expect(panel.locator(".log").getByText("A general question")).toHaveCount(0);
+      await panel
+        .getByRole("button", { name: "Close chat “A general question”" })
+        .click();
+      await expect(
+        panel.getByRole("button", { name: "A general question" }),
+      ).toHaveCount(0);
+      await panel.getByRole("button", { name: "Clear chat" }).click();
+      await expect(panel.getByText("How can I help?")).toBeVisible();
       await panel.getByRole("button", { name: "Close Ask AI" }).click();
       await expect(panel).toBeHidden();
     } finally {

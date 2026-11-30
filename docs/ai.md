@@ -67,7 +67,11 @@ The last 20 reviews are kept in the data directory (`ai/reviews`).
 
 **Ask AI** in the sidebar (or <kbd>⌘J</kbd> on a Mac, <kbd>Ctrl</kbd>+<kbd>J</kbd> elsewhere) opens a chat panel beside the page. It pushes the page aside rather than covering it, so you can keep it open while you work, and it stays usable while a dialog is open.
 
-The assistant sees what you see: the screen, the item you selected (a service, a route, a settings section) and the fields of an open dialog (never password fields). Small notes in the chat, such as *You opened Routes*, show when that changes. The conversation stays as it is when you move between screens and after a reload, until you start a **New chat** or close the browser tab.
+The assistant sees what you see: the screen, the item you selected (a service, a route, a settings section) and the fields of an open dialog (never password fields). The chips above the message box show what it sees. Remove one with its **✕** when your question has nothing to do with it, and click it again to share it once more; this applies to the current chat only. Small notes in the chat, such as *You opened Routes*, show when what it sees changes.
+
+Replies are formatted with Markdown (lists, `code`, code blocks, tables and links to dashboard screens), and you can write Markdown too; <kbd>Shift</kbd>+<kbd>Enter</kbd> starts a new line. Nothing in a message is ever run as HTML, and only web, mail and dashboard links become links.
+
+Keep several conversations open as tabs: **+** starts a new chat, and each tab keeps its own conversation, context and unsent message, so you can ask something else while another chat is still thinking. **Clear chat** empties the current one, and **✕** on a tab closes it. Chats stay as they are when you move between screens and after a reload, until you close the browser tab.
 
 Ask about anything on the screen, or let it guide you through a setup from start to finish, such as a new service: the container, the service, a firewall rule, the public interface and the route. For a setup it shows a plan with the steps done so far, and proposes one change at a time. Each proposal shows exactly what it changes:
 
