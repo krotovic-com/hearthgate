@@ -1,6 +1,7 @@
 //! Port mapping lifecycle against fake routers on localhost.
 
 use std::convert::Infallible;
+use std::fmt::Write as _;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,10 +17,35 @@ use tokio_util::sync::CancellationToken;
 
 type Log = Arc<Mutex<Vec<String>>>;
 
+/// How the fake UPnP router behaves; tests change it to act out a reboot.
+struct Fake {
+    /// WAN services listed in the description: (service type, control path).
+    services: Vec<(&'static str, &'static str)>,
+    /// Control paths that answer every action with 401 Invalid Action.
+    dead: Vec<&'static str>,
+    public_ip: &'static str,
+}
+
+type FakeState = Arc<Mutex<Fake>>;
+
+const WAN_IP: &str = "urn:schemas-upnp-org:service:WANIPConnection:1";
+const WAN_PPP: &str = "urn:schemas-upnp-org:service:WANPPPConnection:1";
+
 /// A UPnP router: answers SSDP searches and SOAP calls, logging each
-/// action as `Action PROTO PORT`.
+/// action as `Action PROTO PORT` and as `PATH Action PROTO PORT`.
 async fn fake_igd(public_ip: &'static str) -> (SocketAddr, Log) {
+    let (ssdp, log, _) = fake_igd_with(Fake {
+        services: vec![(WAN_IP, "/ctl/IPConn")],
+        dead: Vec::new(),
+        public_ip,
+    })
+    .await;
+    (ssdp, log)
+}
+
+async fn fake_igd_with(fake: Fake) -> (SocketAddr, Log, FakeState) {
     let log: Log = Arc::default();
+    let state: FakeState = Arc::new(Mutex::new(fake));
     let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let http_port = http.local_addr().unwrap().port();
     let ssdp = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -40,15 +66,18 @@ async fn fake_igd(public_ip: &'static str) -> (SocketAddr, Log) {
         }
     });
     let log2 = Arc::clone(&log);
+    let state2 = Arc::clone(&state);
     tokio::spawn(async move {
         loop {
             let Ok((stream, _)) = http.accept().await else {
                 return;
             };
             let log = Arc::clone(&log2);
+            let state = Arc::clone(&state2);
             tokio::spawn(async move {
                 let service = hyper::service::service_fn(move |req: hyper::Request<Incoming>| {
                     let log = Arc::clone(&log);
+                    let state = Arc::clone(&state);
                     async move {
                         let path = req.uri().path().to_owned();
                         let action = req
@@ -67,27 +96,48 @@ async fn fake_igd(public_ip: &'static str) -> (SocketAddr, Log) {
                                 .unwrap_or("")
                                 .to_owned()
                         };
+                        let fake = state.lock().unwrap();
+                        let mut status = 200;
                         let xml = if path == "/rootDesc.xml" {
-                            r#"<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+                            let mut services = String::new();
+                            for (t, c) in &fake.services {
+                                let _ = write!(
+                                    services,
+                                    "<service><serviceType>{t}</serviceType>\
+                                     <controlURL>{c}</controlURL></service>"
+                                );
+                            }
+                            format!(
+                                r#"<?xml version="1.0"?><root xmlns="urn:schemas-upnp-org:device-1-0"><device>
                             <friendlyName>Fake Router</friendlyName><deviceList><device><deviceList><device>
-                            <serviceList><service>
-                            <serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType>
-                            <controlURL>/ctl/IPConn</controlURL></service></serviceList>
+                            <serviceList>{services}</serviceList>
                             </device></deviceList></device></deviceList></device></root>"#
+                            )
+                        } else if fake.dead.contains(&path.as_str()) {
+                            status = 500;
+                            "<s:Envelope><s:Body><s:Fault><detail><UPnPError>\
+                             <errorCode>401</errorCode><errorDescription>Invalid Action</errorDescription>\
+                             </UPnPError></detail></s:Fault></s:Body></s:Envelope>"
                                 .to_owned()
                         } else {
-                            log.lock().unwrap().push(format!(
+                            let entry = format!(
                                 "{action} {} {}",
                                 field("NewProtocol"),
                                 field("NewExternalPort")
-                            ));
+                            );
+                            let mut log = log.lock().unwrap();
+                            log.push(format!("{path} {entry}"));
+                            log.push(entry);
                             format!(
                                 "<s:Envelope><s:Body><u:{action}Response>\
-                                 <NewExternalIPAddress>{public_ip}</NewExternalIPAddress>\
-                                 </u:{action}Response></s:Body></s:Envelope>"
+                                 <NewExternalIPAddress>{}</NewExternalIPAddress>\
+                                 </u:{action}Response></s:Body></s:Envelope>",
+                                fake.public_ip
                             )
                         };
-                        Ok::<_, Infallible>(hyper::Response::new(Full::new(Bytes::from(xml))))
+                        let mut resp = hyper::Response::new(Full::new(Bytes::from(xml)));
+                        *resp.status_mut() = hyper::StatusCode::from_u16(status).unwrap();
+                        Ok::<_, Infallible>(resp)
                     }
                 });
                 let _ = hyper::server::conn::http1::Builder::new()
@@ -96,7 +146,7 @@ async fn fake_igd(public_ip: &'static str) -> (SocketAddr, Log) {
             });
         }
     });
-    (ssdp_addr, log)
+    (ssdp_addr, log, state)
 }
 
 /// A NAT-PMP router granting every request.
@@ -158,6 +208,7 @@ async fn upnp_mappings_follow_the_public_ports() {
             ssdp,
             natpmp: None,
             search_wait: Duration::from_secs(2),
+            ..Options::default()
         },
         stop.clone(),
     ));
@@ -202,6 +253,7 @@ async fn nat_pmp_when_there_is_no_upnp_and_double_nat_is_detected() {
             ssdp,
             natpmp: Some(natpmp),
             search_wait: Duration::from_millis(300),
+            ..Options::default()
         },
         stop.clone(),
     ));
@@ -228,6 +280,7 @@ async fn nat_pmp_when_there_is_no_upnp_and_double_nat_is_detected() {
             ssdp,
             natpmp: None,
             search_wait: Duration::from_secs(2),
+            ..Options::default()
         },
         stop.clone(),
     ));
@@ -240,4 +293,124 @@ async fn nat_pmp_when_there_is_no_upnp_and_double_nat_is_detected() {
     assert!(router.status().double_nat);
     stop.cancel();
     task.await.unwrap();
+}
+
+fn start(
+    ssdp: SocketAddr,
+    refresh: Duration,
+) -> (Arc<Router>, CancellationToken, watch::Sender<Wanted>) {
+    let router = Arc::new(Router::default());
+    let (tx, rx) = watch::channel(Wanted {
+        enabled: true,
+        ports: vec![(443, Protocol::Tcp)],
+    });
+    let stop = CancellationToken::new();
+    tokio::spawn(run(
+        Arc::clone(&router),
+        rx,
+        Options {
+            ssdp,
+            natpmp: None,
+            search_wait: Duration::from_millis(500),
+            refresh,
+        },
+        stop.clone(),
+    ));
+    (router, stop, tx)
+}
+
+#[tokio::test]
+async fn recovers_when_the_router_reboots_with_a_new_control_address() {
+    let (ssdp, log, fake) = fake_igd_with(Fake {
+        services: vec![(WAN_IP, "/ctl/IPConn")],
+        dead: Vec::new(),
+        public_ip: "198.51.100.4",
+    })
+    .await;
+    let (router, stop, _tx) = start(ssdp, Duration::from_millis(400));
+    wait_for(&log, "/ctl/IPConn AddPortMapping TCP 443").await;
+
+    // The router reboots: its old control address now answers
+    // "Invalid Action", and the service lives somewhere else.
+    {
+        let mut f = fake.lock().unwrap();
+        f.services = vec![(WAN_IP, "/ctl/new")];
+        f.dead = vec!["/ctl/IPConn"];
+    }
+    wait_for(&log, "/ctl/new AddPortMapping TCP 443").await;
+    for _ in 0..40 {
+        let s = router.status();
+        if s.mappings.iter().all(|m| m.active) && s.error.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let s = router.status();
+    assert!(s.mappings.iter().all(|m| m.active), "{s:?}");
+    assert_eq!(s.error, None);
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn redoes_forwards_a_rebooted_router_forgot() {
+    let (ssdp, log) = fake_igd("198.51.100.4").await;
+    let (_router, stop, _tx) = start(ssdp, Duration::from_millis(300));
+    wait_for(&log, "AddPortMapping TCP 443").await;
+    log.lock().unwrap().clear();
+    // Without any error, the regular check adds it again.
+    wait_for(&log, "AddPortMapping TCP 443").await;
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn prefers_the_wan_service_that_works() {
+    let (ssdp, log, _fake) = fake_igd_with(Fake {
+        services: vec![(WAN_IP, "/ctl/IP"), (WAN_PPP, "/ctl/PPP")],
+        dead: vec!["/ctl/IP"],
+        public_ip: "198.51.100.4",
+    })
+    .await;
+    let (router, stop, _tx) = start(ssdp, Duration::from_secs(300));
+    wait_for(&log, "/ctl/PPP AddPortMapping TCP 443").await;
+    assert_eq!(router.status().public_ip, "198.51.100.4".parse().ok());
+    stop.cancel();
+}
+
+#[tokio::test]
+async fn try_again_redoes_discovery_and_forwards() {
+    let (ssdp, log, fake) = fake_igd_with(Fake {
+        services: vec![(WAN_IP, "/ctl/IPConn")],
+        dead: vec!["/ctl/IPConn"],
+        public_ip: "198.51.100.4",
+    })
+    .await;
+    let (router, stop, _tx) = start(ssdp, Duration::from_secs(300));
+    // The router refuses: the error shows, with the next automatic try.
+    for _ in 0..100 {
+        if router.status().next_retry.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let s = router.status();
+    assert_eq!(
+        s.error.as_deref(),
+        Some("the router refused: Invalid Action (error 401)")
+    );
+    assert!(s.next_retry.is_some());
+    assert!(s.mappings.iter().all(|m| !m.active));
+
+    // The router is fine again; "Try again" doesn't wait for the backoff.
+    fake.lock().unwrap().dead.clear();
+    let s = router.retry(Duration::from_secs(10)).await;
+    assert!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == "AddPortMapping TCP 443")
+    );
+    assert!(s.mappings.iter().all(|m| m.active), "{s:?}");
+    assert_eq!(s.error, None);
+    assert_eq!(s.next_retry, None);
+    stop.cancel();
 }

@@ -13,14 +13,27 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 /// Lease asked for each mapping; renewed at half time.
 pub const LEASE: Duration = Duration::from_secs(3600);
-/// How often to look for a router again after none was found.
-const SEARCH_RETRY: Duration = Duration::from_secs(300);
+/// How long to wait before looking for the router again after the n-th
+/// failure in a row: quick at first (a rebooting router comes back within
+/// a minute or two), then every five minutes.
+const BACKOFF: [Duration; 5] = [
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+    Duration::from_secs(60),
+    Duration::from_secs(120),
+    Duration::from_secs(300),
+];
+
+fn backoff(failures: u32) -> Duration {
+    let i = usize::try_from(failures.saturating_sub(1)).unwrap_or(usize::MAX);
+    BACKOFF[i.min(BACKOFF.len() - 1)]
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -28,10 +41,29 @@ pub enum Error {
     NotFound,
     #[error("{0}")]
     Router(String),
+    /// The router did not answer, or the connection broke.
+    #[error("{0}")]
+    Unreachable(String),
     #[error("the router refused: {} (error {})", .0.description, .0.code)]
     Fault(igd::Fault),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+impl Error {
+    /// Whether the router itself is the problem (gone, rebooted, or no
+    /// longer the device we found), rather than this one mapping. Such
+    /// errors make Hearthgate look for the router again.
+    #[must_use]
+    pub fn router_lost(&self) -> bool {
+        match self {
+            Self::NotFound | Self::Unreachable(_) | Self::Io(_) => true,
+            // Refusals about the mapping itself: the port is taken, the
+            // router wants other values, or its table is full.
+            Self::Fault(f) => !matches!(f.code, 606 | 718 | 724..=729),
+            Self::Router(_) => false,
+        }
+    }
 }
 
 /// Transport of a mapping.
@@ -87,6 +119,9 @@ pub struct Status {
     pub double_nat: bool,
     pub mappings: Vec<Mapping>,
     pub error: Option<String>,
+    /// When Hearthgate will next try on its own after a failure (Unix
+    /// seconds).
+    pub next_retry: Option<u64>,
 }
 
 /// Where to look for routers. Tests point these at fakes.
@@ -96,6 +131,10 @@ pub struct Options {
     /// NAT-PMP gateway; defaults to the IPv4 default gateway.
     pub natpmp: Option<SocketAddr>,
     pub search_wait: Duration,
+    /// How often to check that the router still answers and still has
+    /// the forwards. A router that reboots forgets them, and may come
+    /// back with a different control address.
+    pub refresh: Duration,
 }
 
 impl Default for Options {
@@ -104,6 +143,7 @@ impl Default for Options {
             ssdp: igd::SSDP.parse().expect("valid"),
             natpmp: None,
             search_wait: Duration::from_secs(3),
+            refresh: Duration::from_secs(300),
         }
     }
 }
@@ -152,12 +192,37 @@ impl Device {
 }
 
 /// Shared router state.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Router {
     status: Mutex<Status>,
+    /// Asks [`run`] to look for the router again now.
+    retry: Notify,
+    /// Counts retries [`run`] has finished.
+    retried: watch::Sender<u64>,
+}
+
+impl Default for Router {
+    fn default() -> Self {
+        Self {
+            status: Mutex::default(),
+            retry: Notify::new(),
+            retried: watch::Sender::new(0),
+        }
+    }
 }
 
 impl Router {
+    /// Looks for the router again and redoes every forward now, instead of
+    /// waiting for the next automatic try. Returns the status once that
+    /// attempt is done, or after `wait` if it takes longer.
+    pub async fn retry(&self, wait: Duration) -> Status {
+        let mut done = self.retried.subscribe();
+        let before = *done.borrow_and_update();
+        self.retry.notify_one();
+        let _ = tokio::time::timeout(wait, done.wait_for(|n| *n > before)).await;
+        self.status()
+    }
+
     #[must_use]
     pub fn status(&self) -> Status {
         self.status
@@ -216,8 +281,38 @@ async fn local_ip(router: SocketAddr) -> Option<IpAddr> {
     socket.local_addr().ok().map(|a| a.ip())
 }
 
+fn router_name(d: &Device) -> String {
+    match d {
+        Device::Upnp(g) => g.name.clone().map_or_else(
+            || g.addr.ip().to_string(),
+            |n| format!("{n} ({})", g.addr.ip()),
+        ),
+        Device::NatPmp(n) => n.addr.ip().to_string(),
+    }
+}
+
+/// The router's public address, where it has one: routers that are still
+/// connecting report 0.0.0.0.
+fn usable(ip: Option<IpAddr>) -> Option<IpAddr> {
+    ip.filter(|ip| !ip.is_unspecified())
+}
+
+/// Unix seconds `after` from now.
+fn unix_in(after: Duration) -> u64 {
+    unix_now() + after.as_secs()
+}
+
 /// Keeps the router's mappings in line with `wanted` until `stop`, then
 /// removes them.
+///
+/// Recovers on its own when the router reboots or changes: every
+/// `options.refresh` it checks that the router answers and redoes the
+/// forwards (a rebooted router has forgotten them). When the router stops
+/// answering, or refuses in a way that means it is no longer the device
+/// found earlier (for example "Invalid Action" from a control address that
+/// moved), Hearthgate looks for it again at once and then with a growing
+/// delay. [`Router::retry`] does the same on demand.
+#[allow(clippy::too_many_lines)]
 pub async fn run(
     router: std::sync::Arc<Router>,
     mut wanted: watch::Receiver<Wanted>,
@@ -226,17 +321,25 @@ pub async fn run(
 ) {
     let mut device: Option<(Device, IpAddr)> = None;
     let mut search_after = tokio::time::Instant::now();
+    // Failed attempts in a row, for the backoff.
+    let mut failures: u32 = 0;
+    let mut next_check = tokio::time::Instant::now() + options.refresh;
     // Active mappings and when to renew them.
     let mut active: BTreeMap<(u16, Protocol), tokio::time::Instant> = BTreeMap::new();
     let mut errors: BTreeMap<(u16, Protocol), String> = BTreeMap::new();
+    let mut retrying = false;
     loop {
         let want = wanted.borrow_and_update().clone();
         let now = tokio::time::Instant::now();
+        // Set when this pass found the router; failing again right after
+        // that waits for the backoff instead of searching again at once.
+        let mut found_now = false;
+        let mut lost: Option<String> = None;
         if want.enabled && device.is_none() && now >= search_after {
             match find(&options).await {
                 Ok(d) => {
                     let local = local_ip(d.addr()).await;
-                    let public = d.external_ip().await.ok();
+                    let public = usable(d.external_ip().await.ok());
                     let double = public.is_some_and(is_private_public_ip);
                     info!(
                         method = d.method(),
@@ -254,33 +357,65 @@ pub async fn run(
                     }
                     router.update(|s| {
                         s.method = Some(d.method());
-                        s.router = Some(match &d {
-                            Device::Upnp(g) => g.name.clone().map_or_else(
-                                || g.addr.ip().to_string(),
-                                |n| format!("{n} ({})", g.addr.ip()),
-                            ),
-                            Device::NatPmp(n) => n.addr.ip().to_string(),
-                        });
+                        s.router = Some(router_name(&d));
                         s.local_ip = local;
                         s.public_ip = public;
                         s.double_nat = double;
                         s.error = None;
+                        s.next_retry = None;
                     });
                     if let Some(local) = local {
                         device = Some((d, local));
+                        found_now = true;
+                        next_check = now + options.refresh;
+                        // Whatever the router had before, (re)do every
+                        // forward on the device as found now.
+                        for renew in active.values_mut() {
+                            *renew = now;
+                        }
+                    } else {
+                        lost = Some("cannot reach the router from this machine".into());
+                        found_now = true;
                     }
                 }
                 Err(e) => {
-                    warn!(
-                        "port forwarding: {e}; trying again in {}m",
-                        SEARCH_RETRY.as_secs() / 60
-                    );
-                    router.update(|s| s.error = Some(e.to_string()));
-                    search_after = now + SEARCH_RETRY;
+                    lost = Some(e.to_string());
+                    found_now = true;
                 }
             }
         }
-        if let Some((d, local)) = &device {
+        // Regular check that the router still answers. Also notices a new
+        // public address.
+        if lost.is_none()
+            && !found_now
+            && now >= next_check
+            && let Some((d, _)) = &device
+        {
+            next_check = now + options.refresh;
+            match d.external_ip().await {
+                Ok(ip) => {
+                    let public = usable(Some(ip));
+                    let double = public.is_some_and(is_private_public_ip);
+                    if router.status().public_ip != public {
+                        info!(public = ?public, "the router's public address changed");
+                    }
+                    router.update(|s| {
+                        s.public_ip = public;
+                        s.double_nat = double;
+                    });
+                    // A router that rebooted has forgotten the forwards and
+                    // does not say so: redo them.
+                    for renew in active.values_mut() {
+                        *renew = now;
+                    }
+                }
+                Err(e) if e.router_lost() => lost = Some(e.to_string()),
+                Err(e) => debug!("router check: {e}"),
+            }
+        }
+        if lost.is_none()
+            && let Some((d, local)) = &device
+        {
             let ports: Vec<(u16, Protocol)> = if want.enabled {
                 want.ports.clone()
             } else {
@@ -313,13 +448,13 @@ pub async fn run(
                 }
                 match d.add(key.1, key.0, *local).await {
                     Ok(lease) => {
-                        if !active.contains_key(key) {
+                        if !active.contains_key(key) || errors.contains_key(key) {
                             info!("router forwards {} {} to {local}", key.1.as_str(), key.0);
                         }
                         let renew = if lease.is_zero() {
-                            Duration::from_secs(24 * 3600)
+                            options.refresh
                         } else {
-                            lease / 2
+                            (lease / 2).min(options.refresh)
                         };
                         active.insert(*key, tokio::time::Instant::now() + renew);
                         errors.remove(key);
@@ -331,6 +466,13 @@ pub async fn run(
                             key.0
                         );
                         errors.insert(*key, e.to_string());
+                        if e.router_lost() {
+                            // Keep it listed so it is redone on the router
+                            // found next; the others would fail the same way.
+                            active.insert(*key, tokio::time::Instant::now());
+                            lost = Some(e.to_string());
+                            break;
+                        }
                         active.remove(key);
                     }
                 }
@@ -340,7 +482,7 @@ pub async fn run(
                 .map(|k| Mapping {
                     port: k.0,
                     protocol: k.1,
-                    active: active.contains_key(k),
+                    active: active.contains_key(k) && !errors.contains_key(k),
                     error: errors.get(k).cloned(),
                 })
                 .collect();
@@ -350,22 +492,63 @@ pub async fn run(
                 device = None;
             }
         }
+        if let Some(reason) = lost {
+            device = None;
+            if found_now {
+                failures += 1;
+                let wait = backoff(failures);
+                warn!(
+                    "port forwarding: {reason}; trying again in {}s",
+                    wait.as_secs()
+                );
+                search_after = now + wait;
+                router.update(|s| {
+                    s.error = Some(reason);
+                    s.next_retry = Some(unix_in(wait));
+                });
+            } else {
+                // The router we had stopped working: it may have rebooted
+                // or moved. Look for it again right away.
+                info!("port forwarding: {reason}; looking for the router again");
+                search_after = now;
+            }
+        } else if device.is_some() {
+            failures = 0;
+        }
         router.update(|s| {
             s.enabled = want.enabled;
             if !want.enabled {
                 *s = Status::default();
             }
         });
-        let next_renewal = active
-            .values()
-            .min()
-            .copied()
-            .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(60));
-        let wake = next_renewal.min(tokio::time::Instant::now() + Duration::from_secs(60));
+        if retrying {
+            retrying = false;
+            router.retried.send_modify(|n| *n += 1);
+        }
+        let mut wake = tokio::time::Instant::now() + Duration::from_secs(60);
+        if let Some(renew) = active.values().min() {
+            wake = wake.min(*renew);
+        }
+        if device.is_some() {
+            wake = wake.min(next_check);
+        } else if want.enabled {
+            wake = wake.min(search_after);
+        }
         tokio::select! {
             () = stop.cancelled() => break,
             () = tokio::time::sleep_until(wake) => {}
             r = wanted.changed() => if r.is_err() { break },
+            () = router.retry.notified() => {
+                info!("port forwarding: trying again now");
+                retrying = true;
+                device = None;
+                failures = 0;
+                search_after = tokio::time::Instant::now();
+                let now = tokio::time::Instant::now();
+                for renew in active.values_mut() {
+                    *renew = now;
+                }
+            }
         }
     }
     // Shutting down: take the forwards away so nothing points at a host

@@ -75,7 +75,9 @@ impl NatPmp {
             }
             wait *= 2;
         }
-        Err(Error::NotFound)
+        Err(Error::Unreachable(
+            "the router did not answer (NAT-PMP)".into(),
+        ))
     }
 
     /// The router's public address. Also how support is detected.

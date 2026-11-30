@@ -108,18 +108,18 @@ async fn http(
         let resp = client()
             .request(req)
             .await
-            .map_err(|e| Error::Router(format!("{e}")))?;
+            .map_err(|e| Error::Unreachable(format!("{e}")))?;
         let status = resp.status();
         let body = Limited::new(resp.into_body(), MAX_BODY)
             .collect()
             .await
-            .map_err(|e| Error::Router(format!("{e}")))?
+            .map_err(|e| Error::Unreachable(format!("{e}")))?
             .to_bytes();
         Ok::<_, Error>((status, String::from_utf8_lossy(&body).into_owned()))
     };
     tokio::time::timeout(REQUEST_TIMEOUT, send)
         .await
-        .map_err(|_| Error::Router("the router did not answer in time".into()))?
+        .map_err(|_| Error::Unreachable("the router did not answer in time".into()))?
 }
 
 /// Reads the device description and finds the WAN connection service.
@@ -146,6 +146,7 @@ async fn describe(from: SocketAddr, location: &str) -> Result<Gateway, Error> {
         uri.authority().map_or("", http::uri::Authority::as_str)
     );
     let name = tag(&xml, "friendlyName").map(str::to_owned);
+    let mut candidates = Vec::new();
     for service in blocks(&xml, "service") {
         let Some(service_type) = tag(service, "serviceType") else {
             continue;
@@ -170,16 +171,35 @@ async fn describe(from: SocketAddr, location: &str) -> Result<Gateway, Error> {
         if control_host.and_then(|h| h.parse::<IpAddr>().ok()) != Some(from.ip()) {
             continue;
         }
-        return Ok(Gateway {
+        candidates.push(Gateway {
             addr: from,
             control_url,
             service_type: service_type.to_owned(),
-            name,
+            name: name.clone(),
         });
     }
-    Err(Error::Router(
-        "the router has no WAN connection service".into(),
-    ))
+    pick_connected(candidates).await
+}
+
+/// Routers often list several WAN connections (one for IP, one for PPP),
+/// and only the one carrying the internet connection takes port mappings;
+/// the others answer "Invalid Action" or report 0.0.0.0. Which one that is
+/// can change across a router reboot, so prefer the one with a public
+/// address and fall back to the first.
+async fn pick_connected(mut candidates: Vec<Gateway>) -> Result<Gateway, Error> {
+    if candidates.len() > 1 {
+        for (i, gw) in candidates.iter().enumerate() {
+            if gw.external_ip().await.is_ok_and(|ip| !ip.is_unspecified()) {
+                return Ok(candidates.swap_remove(i));
+            }
+        }
+    }
+    if candidates.is_empty() {
+        return Err(Error::Router(
+            "the router has no WAN connection service".into(),
+        ));
+    }
+    Ok(candidates.swap_remove(0))
 }
 
 /// The text of the first `<name>…</name>` (namespace prefixes allowed).
