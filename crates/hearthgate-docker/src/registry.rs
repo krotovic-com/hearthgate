@@ -400,7 +400,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let r = Registries::new(dir.path());
-        assert!(r.list().unwrap().is_empty());
+        assert_eq!(r.list().unwrap(), Vec::new());
         assert!(r.credentials_for("ghcr.io/me/app").unwrap().is_none());
         r.set(Login::new("ghcr.io", "me", "one").unwrap()).unwrap();
         r.set(Login::new("ghcr.io", "me", "two").unwrap()).unwrap();
