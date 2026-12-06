@@ -12,6 +12,7 @@
 // one (it becomes a revision like any other change, and can be undone),
 // puts it in the draft to edit it in the normal form first, or skips it.
 
+import { untrack } from 'svelte';
 import { api, type ChatContext, type ChatTurn, type Plan, type Proposal } from './api';
 import { gw, isDirty, replaceDraft, applyDraft, rollbackTo } from './gateway.svelte';
 import { navigate } from './router.svelte';
@@ -247,32 +248,50 @@ function note(tab: ChatTab, text: string, icon: ChatItem['icon']): void {
 }
 
 /** Called by App whenever the screen or the selected item changes. Each
- * chat that shares it gets a note. */
+ * chat that shares it gets a note.
+ *
+ * App calls this from an effect. The state it reads here (the screen
+ * before, the tabs and their items) is also what it writes, so it is read
+ * untracked: tracked, the effect would invalidate itself and run again on
+ * every update anywhere in the app, up to Svelte's loop limit, which made
+ * each keystroke slow once a chat had some history. */
 export function setScreen(screen: Screen): void {
-  const before = askai.screen;
-  askai.screen = screen;
-  if (!before.title) return;
-  for (const tab of askai.tabs) {
-    if (!shares(tab, 'screen')) continue;
-    const selection = shares(tab, 'selection') ? screen.selection : null;
-    if (before.title !== screen.title) {
-      note(tab, selection ? `You opened ${screen.title} · ${selection}` : `You opened ${screen.title}`, 'screen');
-    } else if (before.selection !== screen.selection && selection) {
-      note(tab, `You selected ${selection} on ${screen.title}`, 'selection');
+  untrack(() => {
+    const before = askai.screen;
+    if (
+      before.title === screen.title &&
+      before.path === screen.path &&
+      before.selection === screen.selection
+    ) {
+      return;
     }
-  }
+    askai.screen = screen;
+    if (!before.title) return;
+    for (const tab of askai.tabs) {
+      if (!shares(tab, 'screen')) continue;
+      const selection = shares(tab, 'selection') ? screen.selection : null;
+      if (before.title !== screen.title) {
+        note(tab, selection ? `You opened ${screen.title} · ${selection}` : `You opened ${screen.title}`, 'screen');
+      } else if (before.selection !== screen.selection && selection) {
+        note(tab, `You selected ${selection} on ${screen.title}`, 'selection');
+      }
+    }
+  });
 }
 
-/** Called by App when the topmost dialog changes. */
+/** Called by App (from an effect) when the topmost dialog changes. Reads
+ * untracked for the same reason as `setScreen`. */
 export function setDialog(title: string | null): void {
-  const before = askai.dialog;
-  askai.dialog = title;
-  if (before === title) return;
-  for (const tab of askai.tabs) {
-    if (!shares(tab, 'dialog')) continue;
-    if (title) note(tab, `You opened the dialog “${title}”`, 'dialog');
-    else if (before) note(tab, `You closed the dialog “${before}”`, 'dialog');
-  }
+  untrack(() => {
+    const before = askai.dialog;
+    if (before === title) return;
+    askai.dialog = title;
+    for (const tab of askai.tabs) {
+      if (!shares(tab, 'dialog')) continue;
+      if (title) note(tab, `You opened the dialog “${title}”`, 'dialog');
+      else if (before) note(tab, `You closed the dialog “${before}”`, 'dialog');
+    }
+  });
 }
 
 /** What the assistant can see right now, in a chat: what the user has
