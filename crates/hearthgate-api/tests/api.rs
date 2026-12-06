@@ -77,7 +77,10 @@ async fn start(options: Options) -> Api {
             hearthgate_vpn::Device::new("hgtest-none", hearthgate_vpn::Tools::default()),
             Some(dir.path().join("vpn")),
         )),
-        docker: Arc::default(),
+        docker: Arc::new(hearthgate_docker::Manager::new(
+            None,
+            &dir.path().join("data"),
+        )),
         ai: Arc::new(hearthgate_api::ai::Assistant::new(dir.path().join("data"))),
         updates: test_updater(dir.path()),
     };
@@ -823,7 +826,10 @@ async fn dashboard_changes_admin_access_without_a_restart() {
         )),
         router: Arc::default(),
         vpn: Arc::default(),
-        docker: Arc::default(),
+        docker: Arc::new(hearthgate_docker::Manager::new(
+            None,
+            &dir.path().join("data"),
+        )),
         ai: Arc::new(hearthgate_api::ai::Assistant::new(dir.path().join("data"))),
         updates: test_updater(dir.path()),
     };
@@ -1603,6 +1609,80 @@ async fn ai_key_is_stored_privately() {
     )
     .await;
     assert!(!path.exists());
+    api.stop.cancel();
+}
+
+#[tokio::test]
+async fn registry_logins_are_stored_privately() {
+    let api = start(LOCAL).await;
+    let t = Some(TOKEN);
+    let (status, body) = call(
+        api.port,
+        "PUT",
+        "/api/v1/docker/registries",
+        t,
+        Some(json!({ "registry": "https://GHCR.io/", "username": "me", "password": "ghp_secret123" })),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        json_of(&body),
+        json!({ "registry": "ghcr.io", "username": "me" })
+    );
+    let path = api
+        .dir
+        .path()
+        .join("data")
+        .join(hearthgate_docker::registry::FILE);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("ghp_secret123")
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+    let (status, body) = call(api.port, "GET", "/api/v1/docker/registries", t, None).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        json_of(&body),
+        json!([{ "registry": "ghcr.io", "username": "me" }])
+    );
+    let (_, body) = call(api.port, "GET", "/api/v1/state/export", t, None).await;
+    assert!(!body.contains("ghp_secret"), "{body}");
+    for bad in [
+        json!({ "registry": "not a host", "username": "me", "password": "x" }),
+        json!({ "registry": "ghcr.io", "username": "", "password": "x" }),
+        json!({ "registry": "ghcr.io", "username": "me", "password": "" }),
+    ] {
+        let (status, body) = call(api.port, "PUT", "/api/v1/docker/registries", t, Some(bad)).await;
+        assert_eq!(status, 400, "{body}");
+    }
+    let (status, body) = call(
+        api.port,
+        "DELETE",
+        "/api/v1/docker/registries/ghcr.io",
+        t,
+        None,
+    )
+    .await;
+    assert_eq!(status, 204, "{body}");
+    let (status, _) = call(
+        api.port,
+        "DELETE",
+        "/api/v1/docker/registries/ghcr.io",
+        t,
+        None,
+    )
+    .await;
+    assert_eq!(status, 404);
+    let (_, body) = call(api.port, "GET", "/api/v1/docker/registries", t, None).await;
+    assert_eq!(json_of(&body), json!([]));
     api.stop.cancel();
 }
 

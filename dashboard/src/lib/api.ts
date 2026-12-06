@@ -554,6 +554,12 @@ export interface RecentDrop {
   last_seen_secs: number;
 }
 
+/** A stored registry login; its password is never returned. */
+export interface RegistryLogin {
+  registry: string;
+  username: string;
+}
+
 export interface RouterInfo {
   enabled: boolean;
   method: 'upnp' | 'nat-pmp' | null;
@@ -789,6 +795,11 @@ export const api = {
   containerStats: (name: string) =>
     request<ContainerStats>('GET', `/api/v1/docker/containers/${encodeURIComponent(name)}/stats`),
   imageUpdates: () => request<ImageUpdate[]>('GET', '/api/v1/docker/updates'),
+  registries: () => request<RegistryLogin[]>('GET', '/api/v1/docker/registries'),
+  setRegistry: (registry: string, username: string, password: string) =>
+    request<RegistryLogin>('PUT', '/api/v1/docker/registries', { registry, username, password }),
+  removeRegistry: (registry: string) =>
+    request<void>('DELETE', `/api/v1/docker/registries/${encodeURIComponent(registry)}`),
   peerConfig: (body: { name: string; access: Access; state: DesiredState }) =>
     request<PeerConfigResponse>('POST', '/api/v1/vpn/peer-config', body),
 };

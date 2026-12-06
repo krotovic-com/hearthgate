@@ -15,6 +15,7 @@
 //! nobody else.
 
 pub mod compose;
+pub mod registry;
 pub mod spec;
 
 use std::collections::{BTreeMap, HashMap};
@@ -39,6 +40,7 @@ use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 pub use compose::{Compose, StackDir};
+pub use registry::{Login, Registries};
 pub use spec::{CONTAINER_LABEL, NETWORK_LABEL, SPEC_LABEL, create_body, spec_hash};
 
 /// The Docker network managed containers join.
@@ -158,6 +160,7 @@ pub struct Manager {
     docker: Option<Docker>,
     compose: Compose,
     stacks_dir: PathBuf,
+    registries: Registries,
     status: RwLock<Status>,
     /// One change at a time: a pull can take minutes.
     busy: Mutex<()>,
@@ -183,13 +186,21 @@ impl Manager {
             docker,
             compose: Compose {
                 host: socket.map(|s| format!("unix://{}", s.display())),
+                registries: Some(Registries::new(data_dir)),
                 ..Compose::default()
             },
             stacks_dir: data_dir.join("stacks"),
+            registries: Registries::new(data_dir),
             status: RwLock::default(),
             busy: Mutex::new(()),
             stack_errors: RwLock::default(),
         }
+    }
+
+    /// Logins for private registries.
+    #[must_use]
+    pub fn registries(&self) -> &Registries {
+        &self.registries
     }
 
     #[must_use]
@@ -388,6 +399,11 @@ impl Manager {
 
     async fn pull(&self, image: &str) -> Result<(), Error> {
         info!("pulling {image}");
+        let credentials = self
+            .registries
+            .credentials_for(image)
+            .map_err(|e| Error::Other(format!("cannot read the registry logins: {e}")))?;
+        let has_login = credentials.is_some();
         let mut stream = self.docker()?.create_image(
             Some(
                 CreateImageOptionsBuilder::default()
@@ -395,10 +411,18 @@ impl Manager {
                     .build(),
             ),
             None,
-            None,
+            credentials,
         );
         while let Some(item) = stream.next().await {
-            item?;
+            if let Err(e) = item {
+                let registry = registry::registry_of(image);
+                return Err(
+                    match registry::explain_refusal(&e.to_string(), &registry, has_login) {
+                        Some(text) => Error::Other(text),
+                        None => e.into(),
+                    },
+                );
+            }
         }
         Ok(())
     }
@@ -929,7 +953,8 @@ impl Manager {
                 .ok()
                 .and_then(|i| i.repo_digests)
                 .unwrap_or_default();
-            let result = docker.inspect_registry_image(&image, None).await;
+            let credentials = self.registries.credentials_for(&image).ok().flatten();
+            let result = docker.inspect_registry_image(&image, credentials).await;
             let (update_available, error) = match result {
                 Ok(remote) => {
                     let digest = remote.descriptor.digest.unwrap_or_default();

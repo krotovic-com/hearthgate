@@ -8,6 +8,7 @@
   import Account from './settings/Account.svelte';
   import Ai from './settings/Ai.svelte';
   import Updates from './settings/Updates.svelte';
+  import Registries from './settings/Registries.svelte';
   import { onMount } from 'svelte';
   import { param } from '../lib/router.svelte';
 
@@ -16,6 +17,7 @@
     { id: 'access', label: 'Dashboard access' },
     { id: 'certificates', label: 'Certificates' },
     { id: 'router', label: 'Router' },
+    { id: 'registries', label: 'Registries' },
     { id: 'notifications', label: 'Notifications' },
     { id: 'ai', label: 'AI assistant' },
     { id: 'updates', label: 'Updates' },
@@ -58,6 +60,7 @@
     <Access />
     <Certificates />
     <Router />
+    <Registries />
     <Notifications />
     <Ai />
     <Updates />

@@ -379,6 +379,33 @@ test.describe.serial("dashboard", () => {
     ).toBeHidden();
   });
 
+  test("registry logins are stored without showing the token again", async ({
+    page,
+  }) => {
+    await login(page);
+    await page.goto(`${server().baseURL}/settings?section=registries`);
+    const section = page.locator("#registries");
+    await expect(section.getByText("No logins.")).toBeVisible();
+    await section.getByLabel("Registry", { exact: true }).fill("ghcr.io");
+    await section.getByLabel("User name", { exact: true }).fill("octocat");
+    await section
+      .getByLabel("Password or access token", { exact: true })
+      .fill("ghp_e2e_secret");
+    await expect(
+      section.getByRole("link", { name: "classic personal access token" }),
+    ).toHaveAttribute("href", /scopes=read:packages/);
+    await section.getByRole("button", { name: "Store login" }).click();
+    await expect(section.getByText("Login for ghcr.io stored.")).toBeVisible();
+    await expect(section.getByText("as octocat")).toBeVisible();
+    await expect(page.getByText("ghp_e2e_secret")).toHaveCount(0);
+    await accessible(page);
+    await section
+      .getByRole("button", { name: "Remove login for ghcr.io" })
+      .click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+    await expect(section.getByText("No logins.")).toBeVisible();
+  });
+
   test("AI review with a local model: redacted, fix through the draft", async ({
     page,
   }) => {

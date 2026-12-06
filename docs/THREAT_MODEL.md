@@ -11,6 +11,7 @@ Hearthgate is meant to be the only thing on a home server that the internet can 
 | Private keys: certificates, ACME accounts, the WireGuard server key, the dashboard certificate | `/var/lib/hearthgate` (owner-only files) |
 | Dashboard accounts: password hashes (Argon2id), TOTP secrets, API token hashes, sessions | `state.db` |
 | The admin token for the local CLI | `/var/lib/hearthgate/admin-token` |
+| Registry logins for private images | `/var/lib/hearthgate/secrets/registries.json` and `secrets/docker/config.json` (mode 0600) |
 | Secrets inside stacks (`.env` files) | `/var/lib/hearthgate/stacks/NAME` (mode 0600) |
 | Backups, which hold all of the above | Wherever you keep them |
 

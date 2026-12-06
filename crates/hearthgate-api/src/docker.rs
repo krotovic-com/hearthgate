@@ -140,3 +140,98 @@ pub(crate) async fn updates(State(state): State<ApiState>) -> ApiResult<Vec<Imag
         state.docker.check_updates().await.map_err(|e| error(&e))?,
     ))
 }
+
+/// A stored registry login, without its password.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct RegistryLogin {
+    /// The registry's host, such as `ghcr.io` (`docker.io` is Docker Hub).
+    pub registry: String,
+    pub username: String,
+}
+
+/// A login to store.
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RegistryLoginRequest {
+    /// The registry's host, such as `ghcr.io`.
+    pub registry: String,
+    pub username: String,
+    /// A password or access token. It is never shown again.
+    pub password: String,
+}
+
+fn io_error(e: &std::io::Error) -> ApiError {
+    ApiError::new(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        format!("cannot access the registry logins: {e}"),
+    )
+}
+
+#[utoipa::path(get, path = "/api/v1/docker/registries", tag = "docker",
+    description = "Registry logins used to pull private images, without their passwords.",
+    responses((status = 200, body = Vec<RegistryLogin>)))]
+pub(crate) async fn registries(State(state): State<ApiState>) -> ApiResult<Vec<RegistryLogin>> {
+    let registries = state.docker.registries().clone();
+    let logins = tokio::task::spawn_blocking(move || registries.list())
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| io_error(&e))?;
+    Ok(Json(
+        logins
+            .into_iter()
+            .map(|l| RegistryLogin {
+                registry: l.registry,
+                username: l.username,
+            })
+            .collect(),
+    ))
+}
+
+#[utoipa::path(put, path = "/api/v1/docker/registries", tag = "docker",
+    description = "Store a login for a registry, replacing its old one. It is kept in the data \
+                   directory, readable only by Hearthgate, and never in the configuration, its \
+                   history or exports. Pulls use it from now on.",
+    request_body = RegistryLoginRequest,
+    responses((status = 200, body = RegistryLogin), (status = 400, body = crate::routes::Problem)))]
+pub(crate) async fn set_registry(
+    State(state): State<ApiState>,
+    Json(req): Json<RegistryLoginRequest>,
+) -> ApiResult<RegistryLogin> {
+    let login = hearthgate_docker::Login::new(&req.registry, &req.username, &req.password)
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
+    let out = RegistryLogin {
+        registry: login.registry.clone(),
+        username: login.username.clone(),
+    };
+    let registries = state.docker.registries().clone();
+    tokio::task::spawn_blocking(move || registries.set(login))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| io_error(&e))?;
+    tracing::info!(registry = %out.registry, "stored a registry login");
+    Ok(Json(out))
+}
+
+#[utoipa::path(delete, path = "/api/v1/docker/registries/{registry}", tag = "docker",
+    params(("registry" = String, Path, description = "Such as ghcr.io")),
+    responses((status = 204), (status = 404, body = crate::routes::Problem)))]
+pub(crate) async fn remove_registry(
+    State(state): State<ApiState>,
+    Path(registry): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let registry = hearthgate_docker::registry::normalize(&registry)
+        .map_err(|e| ApiError::new(StatusCode::BAD_REQUEST, e))?;
+    let registries = state.docker.registries().clone();
+    let name = registry.clone();
+    let removed = tokio::task::spawn_blocking(move || registries.remove(&name))
+        .await
+        .map_err(|e| ApiError::new(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+        .map_err(|e| io_error(&e))?;
+    if !removed {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            format!("no login is stored for {registry}"),
+        ));
+    }
+    tracing::info!(%registry, "removed a registry login");
+    Ok(StatusCode::NO_CONTENT)
+}

@@ -3,12 +3,54 @@
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
-use hearthgate_docker::{Manager, Owner};
+use hearthgate_docker::{Login, Manager, Owner, Registries};
 
 use crate::cli::{DockerCommand, open_store};
 use crate::config::Bootstrap;
 
 pub(crate) fn run(bootstrap: &Bootstrap, action: DockerCommand) -> Result<ExitCode> {
+    // Logins need neither Docker nor the state.
+    let registries = Registries::new(&bootstrap.data_dir);
+    match action {
+        DockerCommand::Login { registry, username } => {
+            eprintln!("Paste the password or access token and press Enter:");
+            let mut password = String::new();
+            std::io::stdin()
+                .read_line(&mut password)
+                .context("cannot read the password")?;
+            let login =
+                Login::new(&registry, &username, &password).map_err(|e| anyhow::anyhow!(e))?;
+            let name = login.registry.clone();
+            registries.set(login).context("cannot store the login")?;
+            println!("The login for {name} is stored. Pulls from it use it from now on.");
+            return Ok(ExitCode::SUCCESS);
+        }
+        DockerCommand::Logout { registry } => {
+            let name = hearthgate_docker::registry::normalize(&registry)
+                .map_err(|e| anyhow::anyhow!(e))?;
+            if registries
+                .remove(&name)
+                .context("cannot remove the login")?
+            {
+                println!("The login for {name} is removed.");
+                return Ok(ExitCode::SUCCESS);
+            }
+            bail!("no login is stored for {name}");
+        }
+        DockerCommand::Registries => {
+            let all = registries
+                .list()
+                .context("cannot read the registry logins")?;
+            if all.is_empty() {
+                println!("No registry logins.");
+            }
+            for l in all {
+                println!("  {:<30} {}", l.registry, l.username);
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
+    }
     if !(bootstrap.docker.enabled && bootstrap.docker.manage) {
         bail!("managed Docker is off in the bootstrap file (docker.enabled and docker.manage)");
     }
@@ -72,6 +114,11 @@ pub(crate) fn run(bootstrap: &Bootstrap, action: DockerCommand) -> Result<ExitCo
                         .with_context(|| format!("cannot update {name}"))?;
                     println!("{name} is up to date.");
                 }
+            }
+            DockerCommand::Login { .. }
+            | DockerCommand::Logout { .. }
+            | DockerCommand::Registries => {
+                unreachable!("handled above")
             }
             DockerCommand::CheckUpdates => {
                 for u in manager.check_updates().await? {
