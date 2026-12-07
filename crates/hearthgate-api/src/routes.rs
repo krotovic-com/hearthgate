@@ -42,7 +42,8 @@ use crate::auth::Principal;
         crate::vpn::info, crate::vpn::peer_config,
         crate::docker::info, crate::docker::restart, crate::docker::update_container,
         crate::docker::update_stack, crate::docker::logs, crate::docker::stats,
-        crate::docker::updates, crate::notify::test,
+        crate::docker::updates, crate::docker::registries, crate::docker::set_registry,
+        crate::docker::remove_registry, crate::notify::test,
         crate::ai::info, crate::ai::put_key, crate::ai::preview, crate::ai::review,
         crate::ai::reviews, crate::ai::fix_draft, crate::ai::chat, crate::ai::proposal_draft,
         crate::updates::info, crate::updates::check, crate::updates::install,
@@ -65,7 +66,8 @@ use crate::auth::Principal;
         crate::firewall::RecentDropInfo, crate::firewall::BanRequest,
         crate::firewall::RouterInfo, crate::firewall::MappingInfo,
         crate::vpn::VpnInfo, crate::vpn::VpnPeerInfo, crate::vpn::DnsName, crate::vpn::PeerConfigRequest,
-        crate::vpn::PeerConfigResponse, crate::docker::DockerInfo, crate::notify::TestResult,
+        crate::vpn::PeerConfigResponse, crate::docker::DockerInfo, crate::docker::RegistryLogin,
+        crate::docker::RegistryLoginRequest, crate::notify::TestResult,
         crate::ai::AiInfo, crate::ai::ProviderInfo, crate::ai::KeyRequest,
         crate::ai::ReviewRequest, crate::ai::PreviewRequest, crate::ai::AiPreview,
         crate::ai::FixDraft, crate::ai::ChatRequest, crate::ai::ProposalDraftRequest,
@@ -174,6 +176,14 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/v1/updates/progress", get(crate::updates::progress))
         .route("/api/v1/docker", get(crate::docker::info))
         .route("/api/v1/docker/updates", get(crate::docker::updates))
+        .route(
+            "/api/v1/docker/registries",
+            get(crate::docker::registries).put(crate::docker::set_registry),
+        )
+        .route(
+            "/api/v1/docker/registries/{registry}",
+            axum::routing::delete(crate::docker::remove_registry),
+        )
         .route(
             "/api/v1/docker/containers/{name}/restart",
             post(crate::docker::restart),

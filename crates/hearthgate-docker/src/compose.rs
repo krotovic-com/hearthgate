@@ -7,6 +7,8 @@ use hearthgate_model::Stack;
 use sha2::{Digest, Sha256};
 use tokio::process::Command;
 
+use crate::registry::{Registries, refused};
+
 /// File holding the hash of the stack as it was last brought up or stopped.
 const APPLIED: &str = ".hearthgate-applied";
 
@@ -99,6 +101,8 @@ pub struct Compose {
     pub program: Vec<String>,
     /// `DOCKER_HOST` for it.
     pub host: Option<String>,
+    /// Registry logins, handed to Compose through `DOCKER_CONFIG`.
+    pub registries: Option<Registries>,
 }
 
 impl Default for Compose {
@@ -106,6 +110,7 @@ impl Default for Compose {
         Self {
             program: vec!["docker".into(), "compose".into()],
             host: None,
+            registries: None,
         }
     }
 }
@@ -132,6 +137,15 @@ impl Compose {
         if let Some(host) = &self.host {
             cmd.env("DOCKER_HOST", host);
         }
+        if let Some(registries) = &self.registries {
+            match registries.docker_config() {
+                Ok(Some(dir)) => {
+                    cmd.env("DOCKER_CONFIG", dir);
+                }
+                Ok(None) => {}
+                Err(e) => return Err(format!("cannot write the registry logins for Compose: {e}")),
+            }
+        }
         let out = cmd
             .output()
             .await
@@ -147,10 +161,18 @@ impl Compose {
                 .take(6)
                 .collect();
             let text: Vec<&str> = tail.into_iter().rev().collect();
-            Err(if text.is_empty() {
+            let text = if text.is_empty() {
                 format!("docker compose exited with {}", out.status)
             } else {
                 text.join("\n")
+            };
+            Err(if refused(&text) {
+                format!(
+                    "{text}. If an image is private, add a login for its registry in Settings, \
+                     Registries, or check the one stored there"
+                )
+            } else {
+                text
             })
         }
     }

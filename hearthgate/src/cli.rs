@@ -149,6 +149,19 @@ pub enum DockerCommand {
     Update { name: String },
     /// Check whether newer images exist, without changing anything.
     CheckUpdates,
+    /// Store a login for a private registry, such as ghcr.io, so pulls can
+    /// use it. The password or access token is read from standard input.
+    /// It is kept in the data directory, readable only by Hearthgate.
+    Login {
+        /// The registry, such as `ghcr.io` (`docker.io` for Docker Hub).
+        registry: String,
+        #[arg(short, long)]
+        username: String,
+    },
+    /// Remove a registry's stored login.
+    Logout { registry: String },
+    /// List the registries with a stored login.
+    Registries,
 }
 
 #[derive(Debug, Subcommand)]

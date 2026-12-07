@@ -11,6 +11,10 @@ use hearthgate_model::DesiredState;
 const SOCKET: &str = "/var/run/docker.sock";
 const IMAGE: &str = "busybox:1.36";
 
+/// The tests share one Docker, and a manager removes managed containers
+/// that aren't in its state, so they take turns.
+static DOCKER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn docker(args: &[&str]) -> bool {
     Command::new("docker")
         .args(args)
@@ -48,6 +52,7 @@ fn state(text: &str) -> DesiredState {
 
 #[tokio::test]
 async fn runs_containers_and_stacks() {
+    let _turn = DOCKER.lock().await;
     if !available() {
         return;
     }
@@ -179,4 +184,181 @@ async fn runs_containers_and_stacks() {
         .output()
         .unwrap();
     assert!(leftover.stdout.is_empty(), "{leftover:?}");
+}
+
+fn docker_in(config: &Path, args: &[&str], stdin: Option<&str>) -> bool {
+    use std::io::Write as _;
+    let mut child = Command::new("docker")
+        .env("DOCKER_CONFIG", config)
+        .args(args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .unwrap();
+    if let Some(text) = stdin {
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+    }
+    drop(child.stdin.take());
+    child.wait().is_ok_and(|s| s.success())
+}
+
+/// A registry on this machine that needs a login, holding a copy of
+/// `IMAGE`, for the stored-login tests.
+#[tokio::test]
+async fn pulls_private_images_with_a_stored_login() {
+    const REGISTRY_IMAGE: &str = "registry:2";
+    const HTPASSWD_IMAGE: &str = "httpd:2";
+    let _turn = DOCKER.lock().await;
+    if !available()
+        || !(docker(&["image", "inspect", REGISTRY_IMAGE]) || docker(&["pull", REGISTRY_IMAGE]))
+        || !(docker(&["image", "inspect", HTPASSWD_IMAGE]) || docker(&["pull", HTPASSWD_IMAGE]))
+    {
+        assert!(
+            std::env::var_os("HEARTHGATE_DOCKER_TESTS").is_none(),
+            "HEARTHGATE_DOCKER_TESTS is set, but the registry images are not available"
+        );
+        return;
+    }
+    let id = std::process::id();
+    let registry_name = format!("hgtest-registry-{id}");
+    let web = format!("hgtest-private-{id}");
+    let stack = format!("hgtest-private-{id}");
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let registry = format!("localhost:{port}");
+    let image = format!("{registry}/hgtest/private:{id}");
+    let _cleanup = Cleanup(vec![
+        format!("rm -f {web}"),
+        format!("compose -p {stack} down --remove-orphans"),
+        format!("rm -f -v {registry_name}"),
+        format!("rmi -f {image}"),
+    ]);
+
+    // The registry, with one user.
+    let htpasswd = Command::new("docker")
+        .args([
+            "run",
+            "--rm",
+            "--entrypoint",
+            "htpasswd",
+            HTPASSWD_IMAGE,
+            "-Bbn",
+            "hg",
+            "s3cret",
+        ])
+        .output()
+        .unwrap();
+    assert!(htpasswd.status.success(), "{htpasswd:?}");
+    let auth = tempfile::tempdir().unwrap();
+    std::fs::write(auth.path().join("htpasswd"), &htpasswd.stdout).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        std::fs::set_permissions(auth.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(
+            auth.path().join("htpasswd"),
+            std::fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+    }
+    assert!(docker(&[
+        "run",
+        "-d",
+        "--name",
+        &registry_name,
+        "-p",
+        &format!("127.0.0.1:{port}:5000"),
+        "-v",
+        &format!("{}:/auth:ro", auth.path().display()),
+        "-e",
+        "REGISTRY_AUTH=htpasswd",
+        "-e",
+        "REGISTRY_AUTH_HTPASSWD_REALM=hearthgate",
+        "-e",
+        "REGISTRY_AUTH_HTPASSWD_PATH=/auth/htpasswd",
+        REGISTRY_IMAGE,
+    ]));
+
+    // Push a copy of IMAGE with a login of its own, then forget it here.
+    let client = tempfile::tempdir().unwrap();
+    let mut logged_in = false;
+    for _ in 0..50 {
+        if docker_in(
+            client.path(),
+            &["login", &registry, "-u", "hg", "--password-stdin"],
+            Some("s3cret\n"),
+        ) {
+            logged_in = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    assert!(logged_in, "cannot log in to the test registry");
+    assert!(docker(&["tag", IMAGE, &image]));
+    assert!(docker_in(client.path(), &["push", &image], None));
+    assert!(docker(&["rmi", &image]));
+
+    let dir = tempfile::tempdir().unwrap();
+    let manager = Manager::new(Some(Path::new(SOCKET)), dir.path());
+    let desired = state(&format!(
+        r#"
+        [[containers]]
+        name = "{web}"
+        image = "{image}"
+        command = ["sleep", "3600"]
+        "#
+    ));
+
+    // Without a login the pull is refused, and the problem says what to do.
+    let problems = manager.reconcile(&desired).await;
+    assert!(
+        problems
+            .iter()
+            .any(|p| p.contains(&format!("add a login for {registry}"))),
+        "{problems:?}"
+    );
+
+    // With one, the container runs.
+    manager
+        .registries()
+        .set(hearthgate_docker::Login::new(&registry, "hg", "s3cret").unwrap())
+        .unwrap();
+    let problems = manager.reconcile(&desired).await;
+    assert!(problems.is_empty(), "{problems:?}");
+    let status = manager.status();
+    let info = status.containers.iter().find(|c| c.name == web).unwrap();
+    assert_eq!(info.state, "running", "{info:?}");
+
+    // Update checks use the login too.
+    let updates = manager.check_updates().await.unwrap();
+    let update = updates.iter().find(|u| u.image == image).unwrap();
+    assert_eq!(update.error, None, "{update:?}");
+    assert!(!update.update_available, "{update:?}");
+
+    // A stack pulls with it through `docker compose`.
+    let problems = manager.reconcile(&DesiredState::default()).await;
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(docker(&["rmi", &image]));
+    let with_stack = state(&format!(
+        "[[stacks]]\nname = \"{stack}\"\ncompose = '''\nservices:\n  app:\n    image: {image}\n    command: [\"sleep\", \"3600\"]\n'''\n"
+    ));
+    let problems = manager.reconcile(&with_stack).await;
+    assert!(problems.is_empty(), "{problems:?}");
+    let status = manager.status();
+    let stack_info = status.stacks.iter().find(|s| s.name == stack).unwrap();
+    assert_eq!(
+        (stack_info.running, stack_info.total),
+        (1, 1),
+        "{stack_info:?}"
+    );
+    let problems = manager.reconcile(&DesiredState::default()).await;
+    assert!(problems.is_empty(), "{problems:?}");
 }

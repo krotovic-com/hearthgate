@@ -43,4 +43,26 @@ Containers and the containers of stacks join a Docker network called `hearthgate
 - Containers don't count as the local network: with the firewall on they reach this machine only on public ports, and the dashboard never accepts them. See [Firewall](firewall.md) to allow a host port.
 - VPN devices reach containers too: devices with full access reach the `hearthgate` network, and managed containers get names like `whoami.home.internal`.
 
+## Private images
+
+To run images from a private registry, such as your own images on GitHub (`ghcr.io`), store a login for the registry under **Settings, Registries**. Managed containers and stacks use it for every pull, update and update check from then on. No `docker login` is needed.
+
+For GitHub, create a [classic personal access token](https://github.com/settings/tokens/new?scopes=read:packages&description=Hearthgate) with only the `read:packages` scope, then store:
+
+| Registry | User name | Password or access token |
+|---|---|---|
+| `ghcr.io` | your GitHub user name | the token |
+
+Other registries work the same way: `docker.io` for Docker Hub (with an access token), or a host with its port, such as `registry.lan:5000`. Storing a login again replaces the old one, for example when a token expires. From the command line:
+
+```sh
+sudo -u hearthgate hearthgate docker login ghcr.io -u YOUR-GITHUB-USER   # paste the token
+sudo -u hearthgate hearthgate docker registries
+sudo -u hearthgate hearthgate docker logout ghcr.io
+```
+
+Logins never go into the configuration, its history, exports or the API's answers. They are kept in the data directory (`secrets/registries.json`, readable only by Hearthgate) and are part of [backups](backups.md). Stacks get them through a Docker client configuration Hearthgate writes next to them (`secrets/docker/config.json`); logins you made with `docker login` as the `hearthgate` user keep working there too.
+
+When a registry refuses a pull, the problem shown for the container or stack says whether a login is missing or the stored one was refused.
+
 To only follow existing containers and never create any, set `docker.manage = false` in the bootstrap file; `docker.enabled = false` turns Docker off entirely.
