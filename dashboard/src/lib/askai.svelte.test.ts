@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from './api';
 import {
@@ -123,5 +124,34 @@ describe('context', () => {
     clearChat();
     expect(activeTab().items).toEqual([]);
     expect(context().screen).toBe('Services');
+  });
+});
+
+describe('following the screen from an effect', () => {
+  it('runs once per screen change, not again on every update', () => {
+    activeTab().items = [{ id: 1, role: 'user', text: 'hi' }];
+    let title = $state('Services');
+    let runs = 0;
+    const stop = $effect.root(() => {
+      $effect(() => {
+        runs++;
+        setScreen({ title, path: '/services', selection: null });
+      });
+    });
+    try {
+      flushSync();
+      expect(runs).toBe(1);
+      // Unrelated updates (a keystroke, a status event) leave it alone.
+      askai.open = !askai.open;
+      activeTab().error = 'x';
+      flushSync();
+      expect(runs).toBe(1);
+      title = 'Routes';
+      flushSync();
+      expect(runs).toBe(2);
+      expect(activeTab().items.at(-1)).toMatchObject({ role: 'context', text: 'You opened Routes' });
+    } finally {
+      stop();
+    }
   });
 });
