@@ -203,4 +203,12 @@
     gap: var(--hg-spacing-md);
     align-items: center;
   }
+  @media (max-width: 760px) {
+    .grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .test {
+      flex-wrap: wrap;
+    }
+  }
 </style>

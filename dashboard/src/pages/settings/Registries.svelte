@@ -162,4 +162,13 @@
   .new > :global(button) {
     margin-top: 1.6rem;
   }
+  @media (max-width: 760px) {
+    .new {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .new > :global(button) {
+      margin-top: 0;
+      justify-self: start;
+    }
+  }
 </style>

@@ -92,6 +92,8 @@
 
 <div class="layout" class:with-panel={creating || !!selected}>
   <div class="main">
+    <!-- On a phone the map is too narrow to read: the list below says the same. -->
+    <div class="map-card" class:has-map={!(draft.routes.length === 0 && left.length === 0)}>
     <Card>
       {#if draft.routes.length === 0 && left.length === 0}
         <p class="secondary">No public interfaces yet. Add one, then connect it to a service here.</p>
@@ -160,6 +162,7 @@
         </ul>
       {/if}
     </Card>
+    </div>
 
     <Card title="All routes">
       {#if draft.routes.length === 0}
@@ -339,6 +342,14 @@
   @media (max-width: 1100px) {
     .layout.with-panel {
       grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .map-card {
+    display: contents;
+  }
+  @media (max-width: 760px) {
+    .map-card.has-map {
+      display: none;
     }
   }
 </style>

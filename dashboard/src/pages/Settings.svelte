@@ -25,6 +25,20 @@
   ];
   let active = $state('general');
 
+  // On a phone the section tabs scroll sideways: keep the current one in view.
+  let tabs: HTMLElement | undefined = $state();
+  $effect(() => {
+    void active;
+    const tab = tabs?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (!tabs || !tab || tabs.scrollWidth <= tabs.clientWidth) return;
+    // Only sideways, so a smooth scroll of the page isn't interrupted.
+    // The nav is sticky, so it is the offset parent of its links.
+    const left = tab.offsetLeft;
+    if (left < tabs.scrollLeft || left + tab.offsetWidth > tabs.scrollLeft + tabs.clientWidth) {
+      tabs.scrollLeft = left - 16;
+    }
+  });
+
   // `/settings?section=ai` opens at that section.
   onMount(() => {
     const wanted = param('section');
@@ -46,7 +60,7 @@
 <PageHeader title="Settings" subtitle="Settings for this gateway and your account." />
 
 <div class="layout">
-  <nav aria-label="Settings sections">
+  <nav aria-label="Settings sections" bind:this={tabs}>
     <ul>
       {#each sections as s (s.id)}
         <li>
@@ -106,5 +120,30 @@
     flex-direction: column;
     gap: var(--hg-spacing-xl);
     min-width: 0;
+  }
+  /* Phones: one column, and the sections become a row of tabs that
+     scrolls sideways and stays under the top bar. */
+  @media (max-width: 760px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+      gap: var(--hg-spacing-lg);
+    }
+    nav {
+      top: 53px;
+      z-index: 10;
+      margin: 0 calc(-1 * var(--hg-spacing-md));
+      padding: var(--hg-spacing-xs) var(--hg-spacing-md);
+      background: var(--hg-color-bg-canvas);
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    ul {
+      flex-direction: row;
+      gap: var(--hg-spacing-xs);
+    }
+    a {
+      white-space: nowrap;
+      padding: 10px var(--hg-spacing-md);
+    }
   }
 </style>

@@ -282,4 +282,26 @@
   .problem {
     color: var(--hg-color-status-critical-text);
   }
+  @media (max-width: 760px) {
+    .hooks li {
+      grid-template-columns: minmax(0, 1fr) auto auto;
+    }
+    .hooks .url {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .add {
+      grid-template-columns: minmax(0, 1fr) 120px;
+    }
+    .add > :global(:nth-child(2)) {
+      grid-column: 1 / -1;
+      grid-row: 2;
+    }
+    .email {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .test {
+      flex-wrap: wrap;
+    }
+  }
 </style>

@@ -428,4 +428,40 @@
       flex-wrap: wrap;
     }
   }
+  /* Phones: name and state on the first line, details under them, then
+     the buttons. */
+  @media (max-width: 760px) {
+    .row {
+      gap: var(--hg-spacing-xs) var(--hg-spacing-md);
+    }
+    .row .name {
+      order: 1;
+      flex: 1 1 0;
+      width: auto;
+    }
+    .row > :global(.badge) {
+      order: 2;
+    }
+    .row .address {
+      order: 3;
+      width: auto;
+      flex-basis: 100%;
+    }
+    .row .detail {
+      order: 4;
+      flex-basis: 100%;
+    }
+    .row .actions {
+      order: 5;
+      flex-basis: 100%;
+      flex-wrap: wrap;
+      margin-left: -8px;
+    }
+    .stack-head {
+      flex-wrap: wrap;
+    }
+    .stack-head .actions {
+      flex-wrap: wrap;
+    }
+  }
 </style>

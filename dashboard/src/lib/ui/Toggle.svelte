@@ -54,4 +54,12 @@
   .toggle[aria-checked='true'] .knob {
     transform: translateX(16px);
   }
+  /* Touch screens: a larger hit area around the small switch. */
+  @media (pointer: coarse) {
+    .toggle::before {
+      content: '';
+      position: absolute;
+      inset: -12px -6px;
+    }
+  }
 </style>

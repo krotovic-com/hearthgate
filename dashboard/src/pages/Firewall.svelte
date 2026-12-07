@@ -554,4 +554,22 @@
       grid-template-columns: minmax(0, 1fr);
     }
   }
+  @media (max-width: 760px) {
+    .rule {
+      flex-wrap: wrap;
+      gap: var(--hg-spacing-sm) var(--hg-spacing-md);
+    }
+    .what {
+      flex: 1 1 200px;
+    }
+    .row-actions {
+      margin-left: auto;
+    }
+    .settings {
+      margin: 0 calc(-1 * var(--hg-spacing-lg)) calc(-1 * var(--hg-spacing-lg));
+    }
+    .ban-fields {
+      padding: 0 var(--hg-spacing-lg) var(--hg-spacing-md);
+    }
+  }
 </style>

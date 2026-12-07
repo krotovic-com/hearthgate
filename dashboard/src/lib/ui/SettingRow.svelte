@@ -36,4 +36,20 @@
     min-width: 0;
     flex-wrap: wrap;
   }
+  /* Phones: a wide control moves under its label. */
+  @media (max-width: 760px) {
+    .row {
+      flex-wrap: wrap;
+      gap: var(--hg-spacing-sm) var(--hg-spacing-md);
+      padding: var(--hg-spacing-md) var(--hg-spacing-lg);
+    }
+    .text {
+      flex: 1 1 200px;
+    }
+    .control {
+      max-width: 100%;
+      justify-content: flex-start;
+      overflow-wrap: anywhere;
+    }
+  }
 </style>

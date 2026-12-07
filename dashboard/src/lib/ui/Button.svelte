@@ -84,4 +84,13 @@
   .button[aria-busy='true'] {
     cursor: progress;
   }
+  /* Touch screens: big enough to hit with a finger. */
+  @media (pointer: coarse) {
+    .medium {
+      min-height: 44px;
+    }
+    .small {
+      min-height: 36px;
+    }
+  }
 </style>

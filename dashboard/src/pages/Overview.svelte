@@ -281,7 +281,8 @@
   }
   .activity li {
     display: grid;
-    grid-template-columns: 48px 8px 1fr;
+    grid-template-columns: 48px 8px minmax(0, 1fr);
+    overflow-wrap: anywhere;
     gap: var(--hg-spacing-md);
     align-items: baseline;
   }

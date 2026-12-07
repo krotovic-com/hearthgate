@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reveal } from '../lib/phone';
   import PageHeader from '../lib/layout/PageHeader.svelte';
   import Card from '../lib/ui/Card.svelte';
   import Badge from '../lib/ui/Badge.svelte';
@@ -75,6 +76,8 @@
   </Card>
 
   {#if selected}
+    <!-- On a phone, a revision picked from the list scrolls into view. -->
+    <div class="detail" use:reveal={route.path.split('/')[2] ? selected.id : false}>
     <Card title="Revision {selected.id}">
       {#snippet actions()}
         {#if selected.id !== currentId}
@@ -95,6 +98,7 @@
         <p class="secondary">Loading…</p>
       {/if}
     </Card>
+    </div>
   {/if}
 </div>
 
@@ -157,5 +161,8 @@
     .layout {
       grid-template-columns: minmax(0, 1fr);
     }
+  }
+  .detail {
+    min-width: 0;
   }
 </style>

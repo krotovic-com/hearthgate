@@ -9,7 +9,7 @@
   export type IconName =
     | 'overview' | 'globe' | 'server' | 'route' | 'vpn' | 'firewall' | 'peers' | 'settings'
     | 'plus' | 'chevron' | 'lock' | 'more' | 'arrow' | 'container' | 'terminal' | 'ai'
-    | 'arrow-up' | 'refresh' | 'undo' | 'check';
+    | 'arrow-up' | 'refresh' | 'undo' | 'check' | 'menu' | 'close';
 </script>
 
 <script lang="ts">
