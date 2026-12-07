@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
+  import { isPhone } from './lib/phone';
   import Sidebar from './lib/layout/Sidebar.svelte';
   import DraftBar from './lib/layout/DraftBar.svelte';
   import Button from './lib/ui/Button.svelte';
@@ -25,6 +26,9 @@
   import AskAiPanel from './lib/askai/AskAiPanel.svelte';
   import { askai, setDialog, setScreen, toggleAskAi } from './lib/askai.svelte';
   import { overlays } from './lib/overlay.svelte';
+  import Icon from './lib/ui/Icon.svelte';
+  import logo from './lib/logo-on-light.svg';
+  import logoDark from './lib/logo-on-dark.svg';
 
   const user = $derived(session.info?.user ?? null);
 
@@ -103,6 +107,32 @@
 
   const dialogOpen = $derived(overlays.stack.length > 0);
 
+  // Phones: the navigation is a drawer behind the menu button.
+  let navOpen = $state(false);
+  let menuButton: HTMLButtonElement | undefined = $state();
+  $effect(() => {
+    // Close it after following a link. Ask AI covers the whole phone
+    // screen, so it gets out of the way too, for example when a proposal
+    // opens its form.
+    void route.path;
+    void route.search;
+    navOpen = false;
+    if (isPhone()) untrack(() => askai.open && toggleAskAi(false));
+  });
+  function closeNav() {
+    if (!navOpen) return;
+    navOpen = false;
+    menuButton?.focus();
+  }
+  function keydown(event: KeyboardEvent) {
+    if (event.key === 'Escape' && navOpen) {
+      event.preventDefault();
+      closeNav();
+      return;
+    }
+    shortcut(event);
+  }
+
   // Move focus to the new page's heading after navigation, for screen
   // reader and keyboard users.
   let main: HTMLElement | undefined = $state();
@@ -117,7 +147,7 @@
   });
 </script>
 
-<svelte:window onkeydown={shortcut} />
+<svelte:window onkeydown={keydown} />
 
 <a class="skip" href="#main">Skip to content</a>
 
@@ -134,8 +164,40 @@
   <Login />
 {:else}
   <div class="shell" class:with-panel={askai.open} style:--panel-width="{PANEL_WIDTH}px">
-    <Sidebar status={live.status} inert={dialogOpen} />
-    <main class="main" id="main" bind:this={main} inert={dialogOpen}>
+    <header class="topbar" inert={dialogOpen || navOpen}>
+      <button
+        type="button"
+        class="icon-button"
+        aria-label="Menu"
+        aria-expanded={navOpen}
+        aria-controls="main-nav"
+        bind:this={menuButton}
+        onclick={() => (navOpen = true)}><Icon name="menu" /></button
+      >
+      <a href="/" class="topbar-logo"
+        ><img src={logo} alt="Hearthgate" width="121" height="20" class="on-light" /><img
+          src={logoDark}
+          alt="Hearthgate"
+          width="121"
+          height="20"
+          class="on-dark"
+        /></a
+      >
+      <span
+        class="dot"
+        class:warn={!!live.status?.problems.length}
+        role="img"
+        aria-label={live.status?.problems.length ? 'Gateway has problems' : 'Gateway healthy'}
+      ></span>
+      <button type="button" class="icon-button ask" aria-pressed={askai.open} onclick={() => toggleAskAi()}
+        ><Icon name="ai" /><span>Ask AI</span></button
+      >
+    </header>
+    {#if navOpen}
+      <button type="button" class="scrim" aria-hidden="true" tabindex="-1" onclick={closeNav}></button>
+    {/if}
+    <Sidebar status={live.status} inert={dialogOpen} open={navOpen} onclose={closeNav} />
+    <main class="main" id="main" bind:this={main} inert={dialogOpen || navOpen}>
       <div class="account">
         {#if !live.connected && live.status}
           <span class="small secondary" role="status">Live updates paused, reconnecting…</span>
@@ -206,6 +268,93 @@
       right: 0;
       width: min(var(--panel-width), 100vw);
       box-shadow: -8px 0 32px rgb(11 20 38 / 0.16);
+    }
+  }
+  .topbar,
+  .scrim {
+    display: none;
+  }
+  .on-light {
+    display: var(--hg-logo-on-light);
+  }
+  .on-dark {
+    display: var(--hg-logo-on-dark);
+  }
+  @media (max-width: 760px) {
+    .shell {
+      flex-direction: column;
+    }
+    .topbar {
+      display: flex;
+      align-items: center;
+      gap: var(--hg-spacing-sm);
+      position: sticky;
+      top: 0;
+      z-index: 90;
+      padding: var(--hg-spacing-xs) var(--hg-spacing-sm);
+      padding-top: max(var(--hg-spacing-xs), env(safe-area-inset-top));
+      background: var(--hg-color-bg-surface);
+      border-bottom: 1px solid var(--hg-color-border-default);
+    }
+    .topbar-logo {
+      display: flex;
+    }
+    .topbar-logo img {
+      height: 20px;
+      width: auto;
+    }
+    .icon-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: var(--hg-spacing-xs);
+      min-width: 44px;
+      height: 44px;
+      padding: 0 var(--hg-spacing-sm);
+      border: 0;
+      border-radius: var(--hg-radius-md);
+      background: none;
+      color: var(--hg-color-text-primary);
+      font: inherit;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .icon-button.ask {
+      margin-left: auto;
+      color: var(--hg-color-text-link);
+    }
+    .icon-button.ask[aria-pressed='true'] {
+      background: var(--hg-color-accent-subtle);
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: var(--hg-radius-full);
+      background: var(--hg-color-status-healthy-fg);
+    }
+    .dot.warn {
+      background: var(--hg-color-status-warning-fg);
+    }
+    .scrim {
+      display: block;
+      position: fixed;
+      inset: 0;
+      z-index: 130;
+      border: 0;
+      padding: 0;
+      background: rgb(11 20 38 / 0.4);
+    }
+    .main {
+      padding: var(--hg-spacing-lg) var(--hg-spacing-md);
+      padding-bottom: max(var(--hg-spacing-2xl), env(safe-area-inset-bottom));
+      gap: var(--hg-spacing-lg);
+    }
+    .askai {
+      top: 0;
+      left: 0;
+      width: 100vw;
+      height: 100dvh;
+      border-left: 0;
     }
   }
   .main :global(h1) {

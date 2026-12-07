@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reveal } from '../lib/phone';
   import PageHeader from '../lib/layout/PageHeader.svelte';
   import Card from '../lib/ui/Card.svelte';
   import StatCard from '../lib/ui/StatCard.svelte';
@@ -199,7 +200,7 @@
 
   {#if selected}
     {@const h = serviceHealth(live.status, selected)}
-    <aside class="panel" aria-labelledby="panel-title">
+    <aside class="panel" aria-labelledby="panel-title" use:reveal={selected.name}>
       <div class="panel-head">
         <h2 id="panel-title">{selected.name}</h2>
         <Badge status={h.status} dot>{h.label}</Badge>
@@ -428,6 +429,72 @@
       grid-template-columns: minmax(0, 1fr);
     }
     .stats {
+      flex-wrap: wrap;
+    }
+  }
+  /* Phones: each row is a small card. Name and kind on the left, the
+     badges under them; the address on the right. */
+  @media (max-width: 760px) {
+    .filters {
+      overflow-x: auto;
+      max-width: 100%;
+      scrollbar-width: none;
+    }
+    .filter {
+      white-space: nowrap;
+      min-height: 40px;
+    }
+    thead {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+    tr {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      column-gap: var(--hg-spacing-md);
+      padding: var(--hg-spacing-md) var(--hg-spacing-lg);
+      border-bottom: 1px solid var(--hg-color-border-default);
+    }
+    tr:last-child {
+      border-bottom: none;
+    }
+    tr.selected {
+      background: var(--hg-color-accent-subtle);
+    }
+    td {
+      padding: 0;
+      border: none;
+    }
+    td.mono-small {
+      align-self: start;
+      padding-top: 2px;
+      overflow-wrap: anywhere;
+      text-align: right;
+      max-width: 45vw;
+    }
+    .badges {
+      grid-column: 1 / -1;
+      text-align: left;
+      white-space: normal;
+      padding-top: var(--hg-spacing-sm);
+    }
+    /* The whole row opens the service. */
+    tr {
+      position: relative;
+    }
+    .name::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+    }
+    .panel {
+      position: static;
+      padding: var(--hg-spacing-lg);
+    }
+    .panel-actions {
       flex-wrap: wrap;
     }
   }

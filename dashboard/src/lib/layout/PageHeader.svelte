@@ -29,4 +29,15 @@
     display: flex;
     gap: var(--hg-spacing-sm);
   }
+  @media (max-width: 760px) {
+    .header {
+      flex-wrap: wrap;
+    }
+    .title {
+      flex-basis: 100%;
+    }
+    .actions {
+      flex-wrap: wrap;
+    }
+  }
 </style>

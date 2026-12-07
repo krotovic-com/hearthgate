@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { reveal } from '../phone';
   // The route form in the Routes page's side panel.
   import { untrack } from 'svelte';
   import Button from '../ui/Button.svelte';
@@ -124,6 +125,7 @@
 </script>
 
 <form
+  use:reveal
   class="editor"
   aria-labelledby="route-editor-title"
   onsubmit={(e) => {
@@ -253,5 +255,17 @@
   }
   .error {
     color: var(--hg-color-status-critical-fg);
+  }
+  @media (max-width: 760px) {
+    .editor {
+      position: static;
+      padding: var(--hg-spacing-lg);
+    }
+    .target {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+    .actions {
+      flex-wrap: wrap;
+    }
   }
 </style>

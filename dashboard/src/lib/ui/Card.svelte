@@ -37,4 +37,16 @@
     display: flex;
     gap: var(--hg-spacing-sm);
   }
+  @media (max-width: 760px) {
+    .card {
+      padding: var(--hg-spacing-lg);
+      gap: var(--hg-spacing-md);
+    }
+    .head {
+      flex-wrap: wrap;
+    }
+    .actions {
+      flex-wrap: wrap;
+    }
+  }
 </style>

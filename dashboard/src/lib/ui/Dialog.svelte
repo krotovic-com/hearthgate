@@ -167,4 +167,23 @@
     bottom: 0;
     background: var(--hg-color-bg-surface);
   }
+  /* Phones: nearly the whole screen. */
+  @media (max-width: 760px) {
+    dialog,
+    dialog.wide {
+      width: calc(100vw - 16px);
+      max-height: calc(100dvh - 16px);
+    }
+    .head {
+      padding: var(--hg-spacing-lg) var(--hg-spacing-lg) 0;
+    }
+    .body {
+      padding: var(--hg-spacing-lg);
+    }
+    .footer {
+      flex-wrap: wrap;
+      padding: var(--hg-spacing-md) var(--hg-spacing-lg);
+      padding-bottom: max(var(--hg-spacing-md), env(safe-area-inset-bottom));
+    }
+  }
 </style>

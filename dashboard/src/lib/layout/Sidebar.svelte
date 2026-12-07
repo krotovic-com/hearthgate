@@ -6,7 +6,12 @@
   import type { StatusResponse } from '../api';
   import { askai, toggleAskAi } from '../askai.svelte';
 
-  let { status, inert = false }: { status: StatusResponse | null; inert?: boolean } = $props();
+  let {
+    status,
+    inert = false,
+    open = false,
+    onclose,
+  }: { status: StatusResponse | null; inert?: boolean; open?: boolean; onclose?: () => void } = $props();
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
   const items: { href: string; label: string; icon: IconName }[] = [
@@ -29,7 +34,8 @@
   const down = $derived(status?.upstreams.filter((u) => !u.healthy || u.ejected).length ?? 0);
 </script>
 
-<nav class="sidebar" aria-label="Main" {inert}>
+<nav class="sidebar" class:open aria-label="Main" id="main-nav" {inert}>
+  <div class="top">
   <a href="/" class="logo"
     ><img src={logo} alt="Hearthgate" width="157" height="26" class="on-light" /><img
       src={logoDark}
@@ -39,10 +45,19 @@
       class="on-dark"
     /></a
   >
+  <button type="button" class="close" aria-label="Close menu" onclick={() => onclose?.()}><Icon name="close" /></button>
+  </div>
   <ul>
     {#each items as item (item.href)}
       <li>
-        <a href={item.href} class="nav-item strong" aria-current={isActive(item.href) ? 'page' : undefined}>
+        <a
+          href={item.href}
+          class="nav-item strong"
+          aria-current={isActive(item.href) ? 'page' : undefined}
+          onclick={() => {
+            if (open) onclose?.();
+          }}
+        >
           <Icon name={item.icon} />
           {item.label}
         </a>
@@ -54,7 +69,10 @@
     class="launcher strong"
     aria-pressed={askai.open}
     aria-keyshortcuts={mac ? 'Meta+J' : 'Control+J'}
-    onclick={() => toggleAskAi()}
+    onclick={() => {
+      onclose?.();
+      toggleAskAi();
+    }}
   >
     <Icon name="ai" />
     Ask AI
@@ -92,10 +110,18 @@
     background: var(--hg-color-bg-surface);
     border-right: 1px solid var(--hg-color-border-default);
   }
+  .top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: var(--hg-spacing-xl);
+  }
   .logo {
     display: block;
     width: fit-content;
-    margin-bottom: var(--hg-spacing-xl);
+  }
+  .close {
+    display: none;
   }
   .logo img {
     height: 26.4px;
@@ -180,5 +206,58 @@
   }
   .dot.warn {
     background: var(--hg-color-status-warning-fg);
+  }
+
+  /* Phones: the sidebar is a drawer that the menu button in the top bar
+     opens over the page. */
+  @media (max-width: 760px) {
+    .sidebar {
+      position: fixed;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      height: 100dvh;
+      width: min(300px, 85vw);
+      z-index: 140;
+      overflow-y: auto;
+      padding: var(--hg-spacing-lg);
+      padding-top: max(var(--hg-spacing-lg), env(safe-area-inset-top));
+      padding-bottom: max(var(--hg-spacing-lg), env(safe-area-inset-bottom));
+      transform: translateX(-100%);
+      visibility: hidden;
+      transition:
+        transform 0.2s ease,
+        visibility 0s linear 0.2s;
+      box-shadow: 8px 0 32px rgb(11 20 38 / 0.16);
+    }
+    .sidebar.open {
+      transform: none;
+      visibility: visible;
+      transition: transform 0.2s ease;
+    }
+    .close {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 44px;
+      height: 44px;
+      margin: -10px -10px -10px 0;
+      border: 0;
+      border-radius: var(--hg-radius-md);
+      background: none;
+      color: var(--hg-color-text-secondary);
+      cursor: pointer;
+    }
+    .nav-item {
+      min-height: 44px;
+    }
+    .launcher {
+      min-height: 44px;
+      margin-top: var(--hg-spacing-lg);
+    }
+    /* No keyboard shortcut on a phone. */
+    .launcher kbd {
+      display: none;
+    }
   }
 </style>

@@ -788,6 +788,71 @@ test.describe.serial("dashboard", () => {
     await expect(page.locator("html")).not.toHaveAttribute("data-theme", /./);
   });
 
+  test("fits a phone screen, with the menu in a drawer", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+      ignoreHTTPSErrors: true,
+    });
+    const page = await context.newPage();
+    await login(page);
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    const nav = page.getByRole("navigation", { name: "Main" });
+    for (const link of [
+      "Overview",
+      "Public interfaces",
+      "Services",
+      "Containers",
+      "Routes",
+      "VPN peers",
+      "Firewall",
+      "AI review",
+      "History",
+      "Settings",
+    ]) {
+      await expect(nav).toBeHidden();
+      await menu.click();
+      await expect(menu).toHaveAttribute("aria-expanded", "true");
+      await nav.getByRole("link", { name: link, exact: true }).click();
+      // Following a link closes the drawer.
+      await expect(nav).toBeHidden();
+      await expect(
+        page.getByRole("heading", { name: link, level: 1 }),
+      ).toBeVisible();
+      // Nothing is wider than the screen.
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth),
+        `${link} scrolls sideways`,
+      ).toBeLessThanOrEqual(390);
+      await accessible(page);
+    }
+    // Escape closes the drawer and gives focus back to the menu button.
+    await menu.click();
+    await expect(nav).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(nav).toBeHidden();
+    await expect(menu).toBeFocused();
+    // Ask AI opens over the whole screen.
+    await page
+      .getByRole("banner")
+      .getByRole("button", { name: "Ask AI" })
+      .click();
+    const panel = page.getByRole("complementary", { name: "Ask AI" });
+    await expect(panel).toBeVisible();
+    expect((await panel.boundingBox())?.width).toBe(390);
+    await page.getByRole("button", { name: "Close Ask AI" }).click();
+    // The home-screen manifest is served.
+    const manifest = await page.request.get(
+      `${server().baseURL}/manifest.webmanifest`,
+    );
+    expect(manifest.ok()).toBe(true);
+    expect((await manifest.json()).display).toBe("standalone");
+    await context.close();
+  });
+
   test("works with the keyboard alone", async ({ page }) => {
     await login(page);
     // Start from a fresh page load, as a keyboard user would.

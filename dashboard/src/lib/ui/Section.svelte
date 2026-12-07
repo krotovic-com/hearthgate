@@ -29,4 +29,13 @@
     gap: var(--hg-spacing-xs);
     padding: var(--hg-spacing-xl);
   }
+  @media (max-width: 760px) {
+    .section {
+      /* Clear of the top bar and the sticky row of section tabs. */
+      scroll-margin-top: 120px;
+    }
+    .head {
+      padding: var(--hg-spacing-lg);
+    }
+  }
 </style>

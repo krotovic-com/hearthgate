@@ -25,4 +25,16 @@
     font: 600 28px/36px var(--hg-font-display);
     letter-spacing: -0.02em;
   }
+  /* Phones: two cards a row. */
+  @media (max-width: 760px) {
+    .stat {
+      flex: 1 1 140px;
+      padding: var(--hg-spacing-md);
+      white-space: normal;
+    }
+    .value {
+      font-size: 24px;
+      line-height: 32px;
+    }
+  }
 </style>

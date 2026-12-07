@@ -522,4 +522,63 @@
       flex-wrap: wrap;
     }
   }
+  @media (max-width: 760px) {
+    .peer {
+      display: grid;
+      grid-template-columns: 16px minmax(0, 1fr) auto;
+      grid-template-areas:
+        'icon name status'
+        '. address handshake'
+        '. access edit';
+      gap: var(--hg-spacing-xs) var(--hg-spacing-md);
+      align-items: center;
+    }
+    .peer > :global(.icon) {
+      grid-area: icon;
+    }
+    .peer .name {
+      grid-area: name;
+      width: auto;
+    }
+    .status {
+      grid-area: status;
+      justify-self: end;
+    }
+    .address {
+      grid-area: address;
+      width: auto;
+    }
+    .handshake {
+      grid-area: handshake;
+      width: auto;
+      text-align: right;
+    }
+    .access {
+      grid-area: access;
+    }
+    .peer > :global(button) {
+      grid-area: edit;
+      justify-self: end;
+    }
+    .card-like {
+      padding: var(--hg-spacing-lg);
+    }
+    .settings {
+      margin: 0 calc(-1 * var(--hg-spacing-lg)) calc(-1 * var(--hg-spacing-lg));
+    }
+    .fields {
+      grid-template-columns: minmax(0, 1fr);
+      padding: var(--hg-spacing-md) var(--hg-spacing-lg);
+    }
+    .records li {
+      flex-direction: column;
+      gap: 0;
+    }
+    .record-name {
+      width: auto;
+    }
+    .buttons {
+      flex-wrap: wrap;
+    }
+  }
 </style>
